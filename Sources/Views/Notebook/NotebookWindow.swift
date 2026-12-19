@@ -8,6 +8,8 @@ struct NotebookWindow: View {
     let stats: RuntimeViewModel
     @AppStorage("appearance") var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("playIntroOnLaunch") var playIntroOnLaunch = false
+    @AppStorage("whisperModel") var selectedWhisperModel = Engines.turbo
+    @AppStorage("ollamaModel") var selectedOllamaModel = "llama3.2:latest"
     @Environment(\.colorScheme) var systemScheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var showingIntro: Bool

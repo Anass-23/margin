@@ -809,6 +809,7 @@ struct SettingsSpeechPane: View {
     let specs: HardwareSpecs
     @Binding var importing: Bool
     @Binding var errorMessage: String
+    @AppStorage("whisperModel") private var selectedWhisperModel = Engines.turbo
     @State private var showAdvancedImport = false
 
     var body: some View {
@@ -828,7 +829,7 @@ struct SettingsSpeechPane: View {
                                     .font(.system(size: 14, weight: .semibold))
                                 HStack(spacing: 4) {
                                     Circle().fill(Theme.live).frame(width: 5.5, height: 5.5)
-                                    Text(Engines.name(Engines.whisper))
+                                    Text(Engines.name(selectedWhisperModel))
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(Theme.ink)
                                 }
@@ -858,7 +859,7 @@ struct SettingsSpeechPane: View {
             SettingsCard(title: "Speech models for \(specs.memoryLabel) Apple Silicon") {
                 ForEach(Array(ModelCatalog.whisper.enumerated()), id: \.element.id) { index, spec in
                     let installed = spec.isInstalled
-                    let active = Engines.whisper == spec.id
+                    let active = selectedWhisperModel == spec.id
                     let downloading = stats.whisperDownloadingID == spec.id
                     let paused = downloading && stats.whisperDownloadPaused
                     let fit = specs.fit(forWhisper: spec)
@@ -952,7 +953,7 @@ struct SettingsSpeechPane: View {
             if !customModels.isEmpty {
                 SettingsCard(title: "Imported custom weights") {
                     ForEach(Array(customModels.enumerated()), id: \.element) { index, file in
-                        let active = Engines.whisper == file
+                        let active = selectedWhisperModel == file
                         if index > 0 { SettingsCardDivider() }
                         HStack {
                             Text(Engines.name(file)).font(.system(size: 13, weight: .medium))
@@ -1032,6 +1033,7 @@ struct SettingsIntelligencePane: View {
     let stats: RuntimeViewModel
     let specs: HardwareSpecs
 
+    @AppStorage("ollamaModel") private var selectedOllamaModel = "llama3.2:latest"
     @State private var query = ""
     @State private var modalityFilter: ModelModality? = nil
     @State private var endpointDraft = Engines.endpointString
@@ -1087,7 +1089,7 @@ struct SettingsIntelligencePane: View {
                                     .background(Theme.surface, in: Capsule())
                                 }
                                 Text(stats.connected
-                                     ? "Active: \(Engines.ollama) · \(stats.installed.count) installed locally"
+                                     ? "Active: \(selectedOllamaModel) · \(stats.installed.count) installed locally"
                                      : (stats.installation.isInstalled
                                         ? "Ollama is installed. Start it to run local summaries and Ask Margin."
                                         : "Install Ollama to summarize meetings and chat 100% locally."))
@@ -1300,7 +1302,7 @@ struct SettingsIntelligencePane: View {
             if !filteredInstalled.isEmpty {
                 SettingsCard(title: "Installed locally", trailingHeader: "\(filteredInstalled.count)") {
                     ForEach(Array(filteredInstalled.enumerated()), id: \.element.id) { index, model in
-                        let active = Engines.ollama == model.name
+                        let active = selectedOllamaModel == model.name
                         let loaded = stats.running.first { $0.name == model.name }
                         let catalogSpec = ModelCatalog.ollama.first { $0.id == model.name }
                         let modality = stats.modality(for: model.name)

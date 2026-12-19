@@ -60,6 +60,8 @@ struct SettingsView: View {
 
     @AppStorage("appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("playbackMode") private var playbackModeRaw = PlaybackMode.exact.rawValue
+    @AppStorage("whisperModel") private var selectedWhisperModel = Engines.turbo
+    @AppStorage("ollamaModel") private var selectedOllamaModel = "llama3.2:latest"
     @State private var selection: Destination
     @State private var specs = HardwareSpecs.current()
     @State private var storage = SettingsStorageBreakdown()
@@ -328,8 +330,8 @@ struct SettingsView: View {
     // MARK: - Overview Bento Home
 
     private var activePairAdvisorText: String {
-        let activeWhisper = ModelCatalog.whisper.first { $0.id == Engines.whisper }
-        let activeOllama = ModelCatalog.ollama.first { $0.id == Engines.ollama }
+        let activeWhisper = ModelCatalog.whisper.first { $0.id == selectedWhisperModel }
+        let activeOllama = ModelCatalog.ollama.first { $0.id == selectedOllamaModel }
         if let activeWhisper, let activeOllama {
             return specs.combinedPairExplanation(whisper: activeWhisper, ollama: activeOllama)
         }
@@ -412,7 +414,7 @@ struct SettingsView: View {
                 HStack(spacing: 9) {
                     pipelineButton(
                         role: "Speech",
-                        model: Engines.name(Engines.whisper),
+                        model: Engines.name(selectedWhisperModel),
                         status: stats.whisperDownloadingID != nil
                             ? (stats.whisperDownloadPaused ? "Paused" : "Downloading \(Int(stats.whisperDownloadProgress * 100))%")
                             : "Metal Whisper",
@@ -430,14 +432,14 @@ struct SettingsView: View {
 
                     pipelineButton(
                         role: "Intelligence",
-                        model: Engines.ollama,
+                        model: selectedOllamaModel,
                         status: stats.pullPaused
                             ? "Paused"
                             : (stats.connected ? "\(stats.installed.count) local models" : "Offline"),
                         healthy: stats.connected && !stats.pullPaused,
                         accent: Theme.pillIndigo
                     ) {
-                        ModelProviderIcon(modelName: Engines.ollama, size: 26, active: true)
+                        ModelProviderIcon(modelName: selectedOllamaModel, size: 26, active: true)
                     } action: {
                         select(.pane(.intelligence))
                     }

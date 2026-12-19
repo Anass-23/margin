@@ -423,7 +423,7 @@ extension NotebookWindow {
             HoverRow(selected: false) { runtimeTab = .whisper } content: {
                 HStack(spacing: 8) {
                     WhisperIcon(size: 16, inverted: true)
-                    Text(Engines.name(Engines.whisper))
+                    Text(Engines.name(selectedWhisperModel))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
@@ -434,12 +434,12 @@ extension NotebookWindow {
                 }
             }
             .accessibilityLabel("Whisper speech model")
-            .accessibilityValue(Engines.name(Engines.whisper))
+            .accessibilityValue(Engines.name(selectedWhisperModel))
 
             HoverRow(selected: false) { runtimeTab = .ollama } content: {
                 HStack(spacing: 8) {
-                    ModelProviderIcon(modelName: Engines.ollama, size: 16, active: true)
-                    Text(Engines.ollama)
+                    ModelProviderIcon(modelName: selectedOllamaModel, size: 16, active: true)
+                    Text(selectedOllamaModel)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
@@ -450,7 +450,7 @@ extension NotebookWindow {
                 }
             }
             .accessibilityLabel("Ollama language model")
-            .accessibilityValue("\(Engines.ollama), \(stats.connected ? "connected" : "offline")")
+            .accessibilityValue("\(selectedOllamaModel), \(stats.connected ? "connected" : "offline")")
 
             // Quiet hardware telemetry footer (no candy bars, subtle monochrome sparkline)
             HoverRow(selected: false) { runtimeTab = .system } content: {

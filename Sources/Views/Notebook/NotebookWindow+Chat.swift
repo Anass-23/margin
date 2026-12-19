@@ -178,7 +178,7 @@ extension NotebookWindow {
 
                                     // Assistant answer
                                     HStack(alignment: .top, spacing: 12) {
-                                        ModelProviderIcon(modelName: Engines.ollama, size: 24, active: true)
+                                        ModelProviderIcon(modelName: selectedOllamaModel, size: 24, active: true)
                                             .padding(.top, 1)
 
                                         VStack(alignment: .leading, spacing: 10) {
@@ -546,8 +546,8 @@ extension NotebookWindow {
                     // Inline Ollama model selector pill with Ollama logo & live status dot
                     Button { showModelMenu.toggle() } label: {
                         HStack(spacing: 6) {
-                            ModelProviderIcon(modelName: Engines.ollama, size: 15, active: true)
-                            Text(Engines.ollama)
+                            ModelProviderIcon(modelName: selectedOllamaModel, size: 15, active: true)
+                            Text(selectedOllamaModel)
                                 .font(.system(size: 12, weight: .medium))
                                 .lineLimit(1)
                             Circle()
@@ -574,8 +574,8 @@ extension NotebookWindow {
                                 .padding(.top, 4)
                                 .padding(.bottom, 2)
 
-                            ForEach(Array(Set(stats.installed + [Engines.ollama])).sorted(), id: \.self) { model in
-                                let isActive = model == Engines.ollama
+                            ForEach(Array(Set(stats.installed + [selectedOllamaModel])).sorted(), id: \.self) { model in
+                                let isActive = model == selectedOllamaModel
                                 let modality = stats.modality(for: model)
                                 OllamaModelMenuRow(
                                     model: model,
@@ -616,7 +616,7 @@ extension NotebookWindow {
                     }
                     .buttonStyle(.plain)
                     .disabled(store.asking || store.processingAI)
-                    .help("Dictate prompt with local Whisper (\(Engines.name(Engines.whisper)))")
+                    .help("Dictate prompt with local Whisper (\(Engines.name(selectedWhisperModel)))")
                     .accessibilityLabel("Dictate prompt with local Whisper")
 
                     if store.asking {

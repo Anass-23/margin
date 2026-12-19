@@ -215,15 +215,11 @@ final class NoteStore {
         do {
             if url == recording.activeRecordingFolder {
                 passages = recording.livePassages
-            } else {
-                let transcript = Engines.transcriptFile(url)
-                if FileManager.default.fileExists(atPath: transcript.path) {
-                    passages = try JSONDecoder().decode([Passage].self, from: Data(contentsOf: transcript))
-                }
+            } else if let transcript = Engines.existingTranscriptFile(url) {
+                passages = try JSONDecoder().decode([Passage].self, from: Data(contentsOf: transcript))
             }
 
-            let reportFile = Engines.reportFile(url)
-            if FileManager.default.fileExists(atPath: reportFile.path) {
+            if let reportFile = Engines.existingReportFile(url) {
                 let loaded = try JSONDecoder().decode(MeetingReport.self, from: Data(contentsOf: reportFile))
                 report = loaded
                 selectedTemplate = loaded.template

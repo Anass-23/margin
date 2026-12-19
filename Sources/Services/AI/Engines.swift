@@ -42,8 +42,43 @@ enum Engines {
     static func transcriptFile(_ folder: URL) -> URL {
         folder.appending(path: whisper == turbo ? "Whisper-transcript.json" : "Transcript-" + key(whisper) + ".json")
     }
+    static func existingTranscriptFile(_ folder: URL) -> URL? {
+        let preferred = transcriptFile(folder)
+        if FileManager.default.fileExists(atPath: preferred.path) {
+            return preferred
+        }
+        return latestMatchingFile(in: folder) { name in
+            name == "Whisper-transcript.json" || (name.hasPrefix("Transcript-") && name.hasSuffix(".json"))
+        }
+    }
     static func reportFile(_ folder: URL) -> URL {
         folder.appending(path: whisper == turbo && ollama == "llama3.2:latest" ? "Whisper-report.json" : "Report-" + key(whisper + "|" + ollama) + ".json")
+    }
+    static func existingReportFile(_ folder: URL) -> URL? {
+        let preferred = reportFile(folder)
+        if FileManager.default.fileExists(atPath: preferred.path) {
+            return preferred
+        }
+        return latestMatchingFile(in: folder) { name in
+            name == "Whisper-report.json" || (name.hasPrefix("Report-") && name.hasSuffix(".json"))
+        }
+    }
+    private static func latestMatchingFile(in folder: URL, matching predicate: (String) -> Bool) -> URL? {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        return urls
+            .filter { predicate($0.lastPathComponent) }
+            .max { lhs, rhs in
+                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lDate < rDate
+            }
     }
     private static func key(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
