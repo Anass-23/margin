@@ -1,0 +1,106 @@
+name: PR Check
+
+on:
+  pull_request:
+    branches: [main, dev]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-metadata:
+    name: PR Template & Title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate PR title and template sections
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const title = (pr.title || "").trim();
+            const rawBody = pr.body || "";
+            const body = rawBody.replace(/<!--[\s\S]*?-->/g, "");
+            const errors = [];
+
+            const titlePattern = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: .{3,}/;
+            if (!titlePattern.test(title)) {
+              errors.push(
+                "PR title must follow Conventional Commits, e.g. `feat: add export option` or `fix(audio): handle HFP switch`."
+              );
+            }
+
+            const summaryMatch = body.match(/##\s+Summary\s*\n([\s\S]*?)(?=\n##\s+|$)/i);
+            const summaryText = summaryMatch ? summaryMatch[1].trim() : "";
+            if (summaryText.length < 10) {
+              errors.push("Please fill out the `## Summary` section (at least 10 characters).");
+            }
+
+            const typeMatch = body.match(/##\s+Type of Change\s*\n([\s\S]*?)(?=\n##\s+|$)/i);
+            const typeSection = typeMatch ? typeMatch[1] : "";
+            if (!/- \[[xX]\]/.test(typeSection)) {
+              errors.push("Please check at least one box under `## Type of Change`.");
+            }
+
+            if (errors.length > 0) {
+              for (const err of errors) {
+                core.error(err);
+              }
+              core.setFailed("PR template validation failed. See errors above.");
+            } else {
+              core.info("PR title and template sections look good.");
+            }
+
+  build-and-test:
+    name: Build & Test (macOS 15)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install whisper-cpp
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install whisper-cpp
+
+      - name: Build Margin (dev)
+        run: make build
+
+      - name: Run Swift 6 test suite
+        run: make test
+
+  docs-check:
+    name: Docs Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install audio & notebook helper dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          python3 -m pip install --no-cache-dir -r docs/requirements.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "docs/package-lock.json"
+
+      - name: Install documentation dependencies
+        run: npm --prefix docs ci
+
+      - name: Build documentation site
+        run: sh scripts/build_docs.sh
