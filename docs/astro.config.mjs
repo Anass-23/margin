@@ -32,6 +32,8 @@ function remarkMermaidBlocks() {
 }
 
 export default defineConfig({
+  site: 'https://anass-23.github.io',
+  base: '/margin',
   outDir: '../build/docs',
   markdown: {
     remarkPlugins: [remarkMermaidBlocks, remarkMath],

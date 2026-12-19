@@ -181,7 +181,7 @@ def export_notebooks_for_starlight(docs_dir: Path) -> None:
                             img_name = f"{prefix}_fig{img_counter}.png"
                             (assets_dir / img_name).write_bytes(base64.b64decode(data["image/png"]))
                             parts.append(
-                                f'<img class="nb-plot" src="/notebooks-assets/{img_name}" alt="{title} figure {img_counter}" loading="lazy" />\n'
+                                f'<img class="nb-plot" src="/margin/notebooks-assets/{img_name}" alt="{title} figure {img_counter}" loading="lazy" />\n'
                             )
                         elif "text/html" in data:
                             raw_html = data["text/html"]
@@ -217,7 +217,7 @@ def export_notebooks_for_starlight(docs_dir: Path) -> None:
                                 pending_label = None
                                 parts.append(
                                     f'<div class="nb-audio-card not-content">{label_html}'
-                                    f'<audio controls preload="metadata" src="/notebooks-assets/{mp3_name}"></audio></div>\n'
+                                    f'<audio controls preload="metadata" src="/margin/notebooks-assets/{mp3_name}"></audio></div>\n'
                                 )
                             else:
                                 clean_lbl = re.sub(r"<[^>]+>", "", raw_html).strip()

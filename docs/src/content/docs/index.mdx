@@ -4,25 +4,25 @@ description: Local Apple Silicon meeting notebook built with Swift 6, CoreAudio 
 template: splash
 hero:
   layout: centered-top
-  title: '<span class="m-hero-lockup"><img src="/brand/margin-lockup.svg" alt="Margin" class="m-lockup-light" /><img src="/brand/margin-lockup-white.svg" alt="Margin" class="m-lockup-dark" /></span><span class="m-hero-subhead">Technical Documentation</span>'
+  title: '<span class="m-hero-lockup"><img src="/margin/brand/margin-lockup.svg" alt="Margin" class="m-lockup-light" /><img src="/margin/brand/margin-lockup-white.svg" alt="Margin" class="m-lockup-dark" /></span><span class="m-hero-subhead">Technical Documentation</span>'
   tagline: Local macOS meeting notebook built directly on CoreAudio HAL, Process Tap, Metal whisper.cpp, and streaming Ollama with zero external Swift packages.
   announcement:
     text: Swift 6 · macOS 15+ · 48 Tests & TSan Clean
-    link: /development/testing-and-tsan/
+    link: /margin/development/testing-and-tsan/
   image:
     light: ../../assets/hero-pipeline-light.svg
     dark: ../../assets/hero-pipeline-dark.svg
     alt: Margin real-time audio and local AI pipeline diagram
   actions:
     - text: Explore Architecture
-      link: /architecture/overview/
+      link: /margin/architecture/overview/
       icon: right-arrow
       variant: default
     - text: Open Audio Lab
-      link: /audio-lab/
+      link: /margin/audio-lab/
       variant: secondary
     - text: DSP Notebooks
-      link: /notebooks/01-audio-capture-dsp-and-formats/
+      link: /margin/notebooks/01-audio-capture-dsp-and-formats/
       variant: outline
 ---
 
@@ -73,32 +73,32 @@ import { ContainerSection } from 'lucode-starlight/components';
   <LinkCard
     title="System Overview"
     description="On-disk storage layout, Swift 6 module map, @Observable UI isolation, and thread queue bounds."
-    href="/architecture/overview/"
+    href="/margin/architecture/overview/"
   />
   <LinkCard
     title="Real-Time Audio Pipeline"
     description="C IOProc, 128-byte padded SPSC rings, Bluetooth HFP rate swaps, and interactive 68-byte CAF explorer."
-    href="/architecture/realtime-audio/"
+    href="/margin/architecture/realtime-audio/"
   />
   <LinkCard
     title="Whisper, Spectrograms & VAD"
     description="STFT and 128-bin Slaney Log-Mel math, SIMD adaptive energy VAD, and acoustic bleed deduplication."
-    href="/architecture/whisper-and-vad/"
+    href="/margin/architecture/whisper-and-vad/"
   />
   <LinkCard
     title="Local LLM & Ollama"
     description="Unified streaming Codable NDJSON client, num_ctx = 8192 co-residency, and grounded citations."
-    href="/architecture/local-llm-ollama/"
+    href="/margin/architecture/local-llm-ollama/"
   />
   <LinkCard
     title="Interactive Audio Lab"
     description="Synchronized A/B players for bilingual Qwen3-TTS calls, speaker bleed, HFP rate bugs, and VAD."
-    href="/audio-lab/"
+    href="/margin/audio-lab/"
   />
   <LinkCard
     title="Executable DSP Notebooks"
     description="Two full Python notebooks with LaTeX math, STFT/Log-Mel heatmaps, and real local Whisper runs."
-    href="/notebooks/01-audio-capture-dsp-and-formats/"
+    href="/margin/notebooks/01-audio-capture-dsp-and-formats/"
   />
 </CardGrid>
 

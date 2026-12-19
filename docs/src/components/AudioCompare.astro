@@ -12,14 +12,18 @@ interface Props {
 }
 
 const { title, subtitle, labelA, labelB, srcA, srcB, noteA, noteB, sync = true } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const withBase = (p: string) => (p.startsWith('/') && !p.startsWith(`${base}/`) ? `${base}${p}` : p);
+const resolvedSrcA = withBase(srcA);
+const resolvedSrcB = withBase(srcB);
 ---
 
 <div
   class="m-ab-player not-content"
   data-ab-player
   data-sync={sync ? 'true' : 'false'}
-  data-src-a={srcA}
-  data-src-b={srcB}
+  data-src-a={resolvedSrcA}
+  data-src-b={resolvedSrcB}
   data-note-a={noteA}
   data-note-b={noteB}
 >
