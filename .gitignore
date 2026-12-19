@@ -1,0 +1,44 @@
+# Build outputs & local models
+/build/
+*.bin
+*.gguf
+
+# macOS & Finder
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode & SwiftPM
+.swiftpm/
+.build/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Temporary audio / scratch
+*.wav
+*.caf
+*.m4a
+!notebooks/samples/*.wav
+!notebooks/samples/*.caf
+.venv/
+venv/
+env/
+__pycache__/
+tmp_assets/
+
+# Generated docs staging (compiled into build/docs/)
+docs/node_modules/
+docs/.astro/
+docs/public/audio/
+docs/public/notebooks-assets/
+docs/src/content/docs/notebooks/
+docs/src/data/codebase-graph.json
