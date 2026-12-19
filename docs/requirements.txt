@@ -1,0 +1,6 @@
+# Python dependencies for building the Astro Starlight documentation site (scripts/prepare_docs_assets.py).
+# Used automatically by `make docs` / `scripts/build_docs.sh` via `.venv/`.
+# Note: Re-executing the DSP Jupyter notebooks in `notebooks/*.ipynb` additionally requires `matplotlib` and `ipykernel`.
+numpy>=1.26,<3
+scipy>=1.12,<2
+nbformat>=5.10,<6

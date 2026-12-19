@@ -1,0 +1,86 @@
+{
+  "backend": "qwen",
+  "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+  "meetings": {
+    "en_meeting": {
+      "language": "English",
+      "wav_sample_rate": 24000,
+      "caf_sample_rate": 48000,
+      "duration_sec": 48.08,
+      "turns": [
+        {
+          "source": "Call",
+          "speaker": "Alice",
+          "voice": "Vivian",
+          "start_sec": 0.8,
+          "end_sec": 10.64,
+          "text": "Hey Anass! Quick question before we merge the refactor. Why keep the core architecture flat instead of adding another abstraction layer?"
+        },
+        {
+          "source": "Microphone",
+          "speaker": "Anass",
+          "voice": "Ryan",
+          "start_sec": 12.04,
+          "end_sec": 21.72,
+          "text": "Hey Alice. Strong software design starts with simplicity and clear ownership. Premature abstractions usually hide state and make real bugs harder to trace."
+        },
+        {
+          "source": "Call",
+          "speaker": "Alice",
+          "voice": "Vivian",
+          "start_sec": 23.12,
+          "end_sec": 32.96,
+          "text": "Makes sense, Anass. So we only extract an interface once we have two real implementations, and guard invariants with automated tests?"
+        },
+        {
+          "source": "Microphone",
+          "speaker": "Anass",
+          "voice": "Ryan",
+          "start_sec": 34.36,
+          "end_sec": 45.88,
+          "text": "Exactly. Make illegal states unrepresentable, push side effects to the edges, and let deterministic tests prove the system holds under load."
+        }
+      ]
+    },
+    "es_meeting": {
+      "language": "Spanish",
+      "wav_sample_rate": 24000,
+      "caf_sample_rate": 48000,
+      "duration_sec": 39.36,
+      "turns": [
+        {
+          "source": "Microphone",
+          "speaker": "Bob",
+          "voice": "Ryan",
+          "start_sec": 0.8,
+          "end_sec": 6.96,
+          "text": "Hola Alice, ¿cómo salió la prueba de grabación con el micrófono y el audio de la llamada?"
+        },
+        {
+          "source": "Call",
+          "speaker": "Alice",
+          "voice": "Serena",
+          "start_sec": 8.36,
+          "end_sec": 16.76,
+          "text": "Muy bien, Bob. Grabamos a cuarenta y ocho kilohercios en punto flotante y el búfer circular no perdió ni un cuadro."
+        },
+        {
+          "source": "Microphone",
+          "speaker": "Bob",
+          "voice": "Ryan",
+          "start_sec": 18.16,
+          "end_sec": 27.6,
+          "text": "Genial. ¿Y el detector de actividad vocal evitó que Whisper alucinara en los silencios?"
+        },
+        {
+          "source": "Call",
+          "speaker": "Alice",
+          "voice": "Serena",
+          "start_sec": 29.0,
+          "end_sec": 37.16,
+          "text": "Sí, recortó todos los tramos vacíos y el filtro eliminó el eco entre pistas automáticamente."
+        }
+      ]
+    }
+  }
+}

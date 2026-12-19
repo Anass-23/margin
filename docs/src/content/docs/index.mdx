@@ -1,0 +1,113 @@
+---
+title: Margin
+description: Local Apple Silicon meeting notebook built with Swift 6, CoreAudio HAL, Metal Whisper, and local Ollama.
+template: splash
+hero:
+  layout: centered-top
+  title: '<span class="m-hero-lockup"><img src="/brand/margin-lockup.svg" alt="Margin" class="m-lockup-light" /><img src="/brand/margin-lockup-white.svg" alt="Margin" class="m-lockup-dark" /></span><span class="m-hero-subhead">Technical Documentation</span>'
+  tagline: Local macOS meeting notebook built directly on CoreAudio HAL, Process Tap, Metal whisper.cpp, and streaming Ollama with zero external Swift packages.
+  announcement:
+    text: Swift 6 · macOS 15+ · 48 Tests & TSan Clean
+    link: /development/testing-and-tsan/
+  image:
+    light: ../../assets/hero-pipeline-light.svg
+    dark: ../../assets/hero-pipeline-dark.svg
+    alt: Margin real-time audio and local AI pipeline diagram
+  actions:
+    - text: Explore Architecture
+      link: /architecture/overview/
+      icon: right-arrow
+      variant: default
+    - text: Open Audio Lab
+      link: /audio-lab/
+      variant: secondary
+    - text: DSP Notebooks
+      link: /notebooks/01-audio-capture-dsp-and-formats/
+      variant: outline
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { ContainerSection } from 'lucode-starlight/components';
+
+<ContainerSection width="lg">
+
+<div class="m-stats-row not-content">
+  <div class="m-stat">
+    <div class="m-stat-val">0</div>
+    <div class="m-stat-lbl">External Swift packages</div>
+  </div>
+  <div class="m-stat">
+    <div class="m-stat-val">48 kHz</div>
+    <div class="m-stat-lbl">Float32 crash-safe CAF</div>
+  </div>
+  <div class="m-stat">
+    <div class="m-stat-val">128-bin</div>
+    <div class="m-stat-lbl">Metal Log-Mel Whisper</div>
+  </div>
+  <div class="m-stat">
+    <div class="m-stat-val">9,190+</div>
+    <div class="m-stat-lbl">TSan-verified assertions</div>
+  </div>
+</div>
+
+## Core design principles
+
+<CardGrid>
+  <Card title="Zero real-time hazards" icon="rocket">
+    <code>cAudioIOProc</code> runs on macOS <code>HALB_IOThread</code> with zero heap allocations, zero Swift ARC traffic, zero locks, and zero syscalls.
+  </Card>
+  <Card title="Bounded multi-hour memory" icon="setting">
+    Wait-free 1 MB SPSC rings, 60-second capped <code>LiveAudioFeed</code>, $O(1)$ live transcript freezing, and 10-minute chunked offline CAF streaming.
+  </Card>
+  <Card title="Crash and quit survival" icon="approve-check">
+    Raw POSIX 68-byte <code>.caf</code> files write <code>mChunkSize = -1</code> with 5-second <code>fsync</code>, <code>SessionJournal.json</code> crash repair, and graceful <code>⌘Q</code> flush.
+  </Card>
+  <Card title="100% local AI on Metal" icon="laptop">
+    In-process <code>whisper.cpp</code> with <code>flash_attn</code> and <code>&lt; 5 ms</code> abort callbacks paired with streaming <code>Codable</code> local Ollama (<code>num_ctx = 8192</code>).
+  </Card>
+</CardGrid>
+
+## Explore the documentation
+
+<CardGrid>
+  <LinkCard
+    title="System Overview"
+    description="On-disk storage layout, Swift 6 module map, @Observable UI isolation, and thread queue bounds."
+    href="/architecture/overview/"
+  />
+  <LinkCard
+    title="Real-Time Audio Pipeline"
+    description="C IOProc, 128-byte padded SPSC rings, Bluetooth HFP rate swaps, and interactive 68-byte CAF explorer."
+    href="/architecture/realtime-audio/"
+  />
+  <LinkCard
+    title="Whisper, Spectrograms & VAD"
+    description="STFT and 128-bin Slaney Log-Mel math, SIMD adaptive energy VAD, and acoustic bleed deduplication."
+    href="/architecture/whisper-and-vad/"
+  />
+  <LinkCard
+    title="Local LLM & Ollama"
+    description="Unified streaming Codable NDJSON client, num_ctx = 8192 co-residency, and grounded citations."
+    href="/architecture/local-llm-ollama/"
+  />
+  <LinkCard
+    title="Interactive Audio Lab"
+    description="Synchronized A/B players for bilingual Qwen3-TTS calls, speaker bleed, HFP rate bugs, and VAD."
+    href="/audio-lab/"
+  />
+  <LinkCard
+    title="Executable DSP Notebooks"
+    description="Two full Python notebooks with LaTeX math, STFT/Log-Mel heatmaps, and real local Whisper runs."
+    href="/notebooks/01-audio-capture-dsp-and-formats/"
+  />
+</CardGrid>
+
+## Build and verify locally
+
+```sh
+make run         # Compile & launch dev build/Margin.app
+make verify      # Build + minos 15.0 + codesign + 48 tests + TSan + leaks
+make docs-serve  # Build and preview these docs locally
+```
+
+</ContainerSection>

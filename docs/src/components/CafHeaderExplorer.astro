@@ -1,0 +1,233 @@
+---
+const fields = [
+  {
+    offset: '00..03',
+    short: 'caff',
+    title: 'Bytes 00..03 · File Type Magic',
+    hex: "63 61 66 66 ('caff')",
+    desc: 'ASCII magic identifying an Apple Core Audio Format v1 container.',
+    critical: false,
+  },
+  {
+    offset: '04..07',
+    short: 'v1 / 0',
+    title: 'Bytes 04..07 · Version & Flags',
+    hex: '00 01 00 00 (v1, flags=0)',
+    desc: 'Big-endian UInt16 version (1) and UInt16 flags (0).',
+    critical: false,
+  },
+  {
+    offset: '08..11',
+    short: 'desc',
+    title: 'Bytes 08..11 · Audio Description Chunk',
+    hex: "64 65 73 63 ('desc')",
+    desc: 'Starts the mandatory 32-byte Audio Description chunk.',
+    critical: false,
+  },
+  {
+    offset: '12..19',
+    short: '32 B',
+    title: 'Bytes 12..19 · desc Chunk Size',
+    hex: '00 00 00 00 00 00 00 20 (32 B)',
+    desc: '64-bit big-endian length of the desc payload (always 32 bytes).',
+    critical: false,
+  },
+  {
+    offset: '20..27',
+    short: '48 kHz',
+    title: 'Bytes 20..27 · Sample Rate',
+    hex: '40 E7 70 00 00 00 00 00 (48000.0 Hz)',
+    desc: 'IEEE-754 big-endian Float64 sample rate. Margin standardizes disk tracks at 48,000 Hz.',
+    critical: false,
+  },
+  {
+    offset: '28..31',
+    short: 'lpcm',
+    title: 'Bytes 28..31 · Format ID',
+    hex: "6C 70 63 6D ('lpcm')",
+    desc: 'Linear PCM format identifier.',
+    critical: false,
+  },
+  {
+    offset: '32..35',
+    short: '0x03',
+    title: 'Bytes 32..35 · Format Flags',
+    hex: '00 00 00 03 (Float | LittleEndian)',
+    desc: 'Bitmask: kCAFLinearPCMFormatFlagIsFloat (1) | kCAFLinearPCMFormatFlagIsLittleEndian (2).',
+    critical: false,
+  },
+  {
+    offset: '36..51',
+    short: 'Mono F32',
+    title: 'Bytes 36..51 · Frame Layout',
+    hex: '4 B/pkt · 1 frame/pkt · 1 ch · 32-bit',
+    desc: 'Four UInt32 big-endian fields describing 1-channel mono 32-bit Float PCM (4 bytes per sample).',
+    critical: false,
+  },
+  {
+    offset: '52..55',
+    short: 'data',
+    title: 'Bytes 52..55 · Data Chunk ID',
+    hex: "64 61 74 61 ('data')",
+    desc: 'Marks the beginning of the audio data chunk.',
+    critical: false,
+  },
+  {
+    offset: '56..63',
+    short: 'mChunkSize*',
+    title: 'Bytes 56..63 · Data Chunk Size (Crash-Safe Offset)',
+    hex: 'FF FF FF FF FF FF FF FF (-1 live -> 4 + pcmBytes on stop)',
+    desc: 'Written as Int64(-1) while recording so AVAudioFile can read even after SIGKILL. Patched atomically via pwrite() on clean stop or crash recovery.',
+    critical: true,
+  },
+  {
+    offset: '64..67',
+    short: 'edit=0',
+    title: 'Bytes 64..67 · mEditCount',
+    hex: '00 00 00 00 (0)',
+    desc: '4-byte edit counter required by the CAF data chunk spec. Raw Float32 PCM starts at byte 68.',
+    critical: false,
+  },
+  {
+    offset: '68..EOF',
+    short: 'PCM stream',
+    title: 'Bytes 68..EOF · Raw Float32 PCM Payload',
+    hex: '<f4 little-endian stream (192 KB/sec)',
+    desc: '48,000 little-endian Float32 samples per second (~11.5 MB/min). On SIGKILL repair, trailing partial bytes are truncated to a 4-byte boundary via ftruncate().',
+    critical: false,
+  },
+];
+---
+
+<div class="m-caf-explorer not-content" data-caf-map>
+  <div class="m-caf-strip">
+    {fields.map((f, idx) => (
+      <button
+        type="button"
+        class:list={['m-caf-byte', { active: idx === 0, critical: f.critical }]}
+        data-caf-field
+        data-caf-title={f.title}
+        data-caf-hex={f.hex}
+        data-caf-desc={f.desc}
+      >
+        {f.offset}
+        <span>{f.short}</span>
+      </button>
+    ))}
+  </div>
+  <div class="m-caf-detail">
+    <div class="m-caf-detail-head">
+      <strong data-caf-out-name>{fields[0].title}</strong>
+      <span class="m-caf-detail-hex" data-caf-out-hex>{fields[0].hex}</span>
+    </div>
+    <div class="m-caf-detail-desc" data-caf-out-desc>{fields[0].desc}</div>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-caf-map]').forEach((root) => {
+    if (root.dataset.cafBound === '1') return;
+    root.dataset.cafBound = '1';
+
+    const buttons = root.querySelectorAll<HTMLButtonElement>('[data-caf-field]');
+    const nameEl = root.querySelector<HTMLElement>('[data-caf-out-name]')!;
+    const hexEl = root.querySelector<HTMLElement>('[data-caf-out-hex]')!;
+    const descEl = root.querySelector<HTMLElement>('[data-caf-out-desc]')!;
+
+    const select = (btn: HTMLButtonElement) => {
+      if (btn.classList.contains('active')) return;
+      buttons.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      nameEl.textContent = btn.getAttribute('data-caf-title') || '';
+      hexEl.textContent = btn.getAttribute('data-caf-hex') || '';
+      descEl.textContent = btn.getAttribute('data-caf-desc') || '';
+    };
+
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => select(btn));
+      btn.addEventListener('pointerenter', () => select(btn));
+      btn.addEventListener('focus', () => select(btn));
+    });
+  });
+</script>
+
+<style>
+  .m-caf-explorer {
+    background: var(--gray-7);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 0.9rem;
+    padding: 1.15rem 1.25rem;
+    margin: 1.35rem 0;
+  }
+
+  .m-caf-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 0.9rem;
+  }
+
+  .m-caf-byte {
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    background: var(--background);
+    color: var(--foreground);
+    border-radius: 0.5rem;
+    padding: 0.4rem 0.62rem;
+    font-family: var(--sl-font-mono);
+    font-size: 0.76rem;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.14s ease;
+  }
+
+  .m-caf-byte span {
+    display: block;
+    font-size: 0.67rem;
+    color: var(--gray-4);
+  }
+
+  .m-caf-byte.critical {
+    border-color: var(--m-gold);
+  }
+
+  .m-caf-byte.active,
+  .m-caf-byte:hover {
+    background: var(--foreground);
+    color: var(--background);
+    border-color: var(--foreground);
+  }
+
+  .m-caf-byte.active span,
+  .m-caf-byte:hover span {
+    color: inherit;
+    opacity: 0.72;
+  }
+
+  .m-caf-detail {
+    background: var(--background);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 0.65rem;
+    padding: 0.9rem 1.05rem;
+    font-size: 0.87rem;
+    min-height: 5.4rem;
+  }
+
+  .m-caf-detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+    color: var(--foreground);
+  }
+
+  .m-caf-detail-hex {
+    font-family: var(--sl-font-mono);
+    font-size: 0.78rem;
+    color: var(--m-gold-strong);
+  }
+
+  .m-caf-detail-desc {
+    color: var(--gray-3);
+  }
+</style>

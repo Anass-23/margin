@@ -1,0 +1,113 @@
+---
+title: Real-Time Audio Pipeline
+description: CoreAudio HAL callbacks, 128-byte cache-padded SPSC ring buffers, 68-byte crash-safe CAF files, and sleep recovery.
+---
+
+import CafHeaderExplorer from '../../../components/CafHeaderExplorer.astro';
+
+Capturing meeting audio reliably on macOS requires solving two problems at once: never blocking the Mach real-time audio thread, and surviving every real-world disruption (AirPods switching codecs, unplugged USB mics, lid-close sleep, full disks, and sudden termination).
+
+## Capture topology
+
+Margin captures two independent streams simultaneously:
+- **Microphone (`MicrophoneEngine.swift`):** Direct CoreAudio HAL `AudioDeviceIOProc` on the selected (or system default) input device.
+- **Call / System Audio (`ProcessTapEngine.swift`):** macOS 15+ `CATapDescription` attached to a private `AudioAggregateDevice`, supporting either all system output or a single target app PID (including child helper processes like Electron audio helpers).
+
+Both engines share the exact same top-level `@convention(c)` callback, `cAudioIOProc`, defined in `Sources/Services/Audio/AudioRingBuffer.swift`.
+
+## Real-time callback and SPSC ring buffer
+
+At $f_s = 48{,}000\text{ Hz}$ with a 512-frame hardware slice, the HAL real-time callback fires every:
+
+$$
+T_{\text{cb}} = \frac{N_{\text{buf}}}{f_s} = \frac{512}{48{,}000} \approx 10.67\text{ ms}
+$$
+
+Any heap allocation, Swift ARC retain/release, Objective-C message send, mutex wait, or kernel syscall (including `os_log` or `DispatchSourceUserDataAdd`) inside that callback can cause priority inversion and drop audio slices (Bencina, 2011).
+
+Margin isolates the real-time thread with a wait-free Single-Producer Single-Consumer (SPSC) ring buffer (`AudioRingBuffer`):
+
+- **Capacity:** $M = 2^{18} = 262{,}144$ `Float32` samples (`5.46 s` at 48 kHz, exactly 1 MB per track).
+- **Lock-free indexing:** Monotonic atomic counters $(w, r)$ satisfy:
+
+  $$
+  0 \le w - r \le M, \qquad \text{slot}(k) = k \bmod M = k \mathbin{\&} (M - 1)
+  $$
+
+  The producer updates `writeIndex` with `.releasing` ordering and the consumer reads it with `.acquiring` ordering (Herlihy & Shavit, 2012).
+- **128-byte Apple Silicon cache-line padding:** Producer atomics (`writeIndex`, `droppedFramesCount`, `callbackCount`, uptime timestamps) are separated from the consumer's `readIndex` by explicit 128-byte tuple padding so M-series CPU cores never bounce cache lines across threads.
+- **Multi-format PCM normalization:** Inside `writeFromAudioBufferList`, interleaved or non-interleaved `Int16`, packed 3-byte `Int24`, `Int32`, `Float32`, and `Float64` hardware buffers are mixed directly to mono `Float32`:
+
+  $$
+  x_{\text{mono}}[n] = \frac{1}{C} \sum_{c=0}^{C-1} \frac{s_c[n]}{2^{b-1}} \quad (\text{integer PCM}), \qquad \text{SQNR}_{\text{dB}} = 6.02\,b + 1.76\text{ dB}
+  $$
+- **15 ms consumer polling:** Instead of signaling a `kevent` from the real-time thread, `Recorder` drains both rings on `Margin.audio.writer` via a 15 ms `DispatchSourceTimer` (~0.27% normal ring occupancy, with over 5.4 seconds of cushion for disk stalls).
+
+## Single-pass resampling and Bluetooth HFP swaps
+
+By the Nyquist–Shannon sampling theorem (Shannon, 1949), representing frequencies up to $f_{\max}$ without aliasing requires $f_s > 2 f_{\max}$. Margin maintains two output rates in `AudioTrackWriter.swift`:
+
+- **48,000 Hz** on disk (`Microphone.caf`, `Call.caf`) for full-bandwidth playback ($f_{\max} = 24\text{ kHz}$).
+- **16,000 Hz** in `LiveAudioFeed` for Whisper ($f_{\max} = 8\text{ kHz}$).
+
+Naive decimation (`x[::3]`) folds energy above $f_s'/2$ back into the speech band at:
+
+$$
+f_{\text{alias}} = \left|\, f_0 - f_s' \cdot \operatorname{round}\!\left(\frac{f_0}{f_s'}\right) \right|
+$$
+
+`AudioTrackWriter` converts directly from the hardware's native sample rate to 48 kHz and 16 kHz in two parallel single-pass `AVAudioConverter` pipelines (polyphase FIR anti-aliasing, Oppenheim & Schafer, 2009) using pre-allocated scratch buffers so steady-state recording produces **zero** `AVAudioPCMBuffer` heap allocations.
+
+### Surviving Bluetooth A2DP to HFP rate drops
+
+When AirPods enter a voice call, macOS switches them from A2DP (`48 kHz`) to Hands-Free Profile (`16 kHz` or `24 kHz`). Without proper handoff, audio plays back 3x too fast. Margin handles this in exact chronological order:
+
+```mermaid
+sequenceDiagram
+    participant HAL as CoreAudio HAL
+    participant Ctrl as Margin.audio.control
+    participant Writer as Margin.audio.writer
+    participant CAF as Microphone.caf
+
+    HAL->>Ctrl: NominalSampleRate (48 -> 16 kHz)
+    Ctrl->>HAL: AudioDeviceStop + DestroyIOProcID
+    Ctrl->>Writer: onBeforeFormatSwap() (sync)
+    Writer->>Writer: Drain 48 kHz ring frames
+    Writer->>CAF: Flush old FIR converter tail
+    Ctrl->>HAL: Start new cAudioIOProc (16 kHz)
+    Writer->>CAF: Pad gap if > 600 ms
+    Writer->>CAF: Resume with 16 -> 48 kHz converter
+```
+
+## Crash-safe 68-byte `.caf` container
+
+Margin writes Apple's Core Audio Format (`.caf`) via raw POSIX file descriptors (`open`, `write`, `pwrite`, `ftruncate`, `fsync`) rather than `.wav`:
+
+- **64-bit chunk sizes:** Never hits WAV's 4 GB (`2^32` byte) ceiling.
+- **Unclipped Float32 headroom:** Peaks above `0 dBFS` are preserved cleanly instead of wrapping around or flat-topping like `Int16`.
+- **Streaming `-1` sentinel:** While recording is active, offset `56` (`mChunkSize`) holds `-1`, which Apple's `AVAudioFile` treats as "read PCM until EOF". Every `5.0 s`, `AudioTrackWriter` calls `fsync(fd)`. On stop, it flushes resampler tails and patches offset `56` via `pwrite` to `4 + totalPCMBytes`.
+
+Hover or click any field below to inspect Margin's exact 68-byte header layout (matching `AudioTrackWriter.buildCAFHeaderBytes`):
+
+<CafHeaderExplorer />
+
+## Mic health, metering, and failure recovery
+
+`MicHealthMonitor` (`Sources/Services/Audio/Recorder.swift`) computes 50 ms RMS and dBFS levels via SIMD `vDSP_rmsqv`:
+
+$$
+\text{RMS} = \sqrt{\frac{1}{N} \sum_{i=0}^{N-1} x_i^2}, \qquad \text{dBFS} = 20 \log_{10}(\text{RMS})
+$$
+
+A live microphone in a quiet room still outputs faint ADC thermal noise (`-85 dBFS`, `peak ~ 1e-5`), never exact bit-zero. A muted AirPods stem, revoked TCC permission, or hung USB interface delivers exact `0.0f` samples. `MicHealthMonitor` flags `.silentHardware` only after **3.0 seconds of exact `0.0f` silence** (or `1.5 s` of stalled callbacks), avoiding false alarms during natural quiet pauses.
+
+| Failure Scenario | Detection | Recovery Behavior |
+| :--- | :--- | :--- |
+| **USB mic unplug / hot-swap** | `DeviceIsAlive` / `Devices` / `DefaultInputDevice` | Rebuilds with `[150, 400, 1000, 2500] ms` backoff. If a pinned external mic vanishes, falls back to system default and updates `activeMicName`. |
+| **Lid close (sleep / wake)** | `NSWorkspace.willSleepNotification` / `didWakeNotification` | Suspends `IOProc`s, drains rings, and `fsync`s `.caf` without ending the note. On wake, waits `1.0 s`, shifts `recordingStartUptime` by sleep duration, and resumes into the same `.caf` files. |
+| **`coreaudiod` restart** | `kAudioHardwarePropertyServiceRestarted` | Tears down stale `AudioObjectID`s and Aggregate Devices, then rebuilds mic and tap engines cleanly. |
+| **Silent system tap (TCC)** | `ProcessTapEngine` 1 s watchdog | If macOS output is active but the tap delivers zeros, auto-rebuilds at `2.5 s` and surfaces System Settings guidance at `3.5 s`. |
+| **Low / full disk (`ENOSPC`)** | 5 s uncached `volumeAvailableCapacityForImportantUsageKey` | `< 1 GB`: warning banner. `< 200 MB` or `ENOSPC`: `ftruncate`s to 4-byte alignment, patches offset `56`, `fsync`s, and stops cleanly. |
+| **Quit (`⌘Q`) vs. `SIGKILL`** | `applicationShouldTerminate` vs. `SessionJournal.json` | `⌘Q` flushes editor text and finalizes `.caf` headers in `< 300 ms`. `SIGKILL` loses at most `5 s` (last `fsync`) and self-repairs on relaunch. |
+
+See [Notebook 01](/notebooks/01-audio-capture-dsp-and-formats/) for executable Python simulations of Float32 headroom, ring buffer stalls, aliasing, and CAF parsing.

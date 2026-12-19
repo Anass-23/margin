@@ -1,0 +1,62 @@
+---
+title: Testing, TSan & Verification
+description: Hardware-free offline AVAudioEngine testing, Thread Sanitizer stress runs, 3-hour soak coverage, and memory leak audits.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Margin ships with a standalone Swift 6 CLI test harness (`Tests/TestMain.swift`, `Tests/TestHarness.swift`) invoked via `scripts/run_tests.sh`. Every suite runs deterministically from the command line without requiring Xcode GUI or physical microphones.
+
+## Test suite inventory
+
+Currently **10 test suites**, **48 tests**, and **9,190+ assertions** pass under both standard Swift 6 and Thread Sanitizer (`-sanitize=thread`):
+
+| Suite | Focus |
+| :--- | :--- |
+| `CoreModelTests.swift` | JSON round-tripping, `MeetingDetails` blocks, `Passage` volatile ID stability, hardware specs, and error descriptions. |
+| `AudioRingBufferTests.swift` | 500,000-frame SPSC TSan producer/consumer stress, wrap-around integrity, overflow counters, and all 5 PCM format normalizers (`Int16`, `Int24`, `Int32`, `Float32`, `Float64`). |
+| `AudioTrackWriterTests.swift` | 68-byte `.caf` header verification, periodic `fsync`, 60 s `LiveAudioFeed` ring cap, `< 200 MB` disk stop, and `SIGKILL` `SessionJournal.json` truncation repair. |
+| `AudioResilienceTests.swift` | `MicHealthMonitor` state machine (quiet room thermal floor vs. exact `0.0f` digital silence, mute, TCC denial, sleep grace) and capture-anchored gap padding. |
+| `EndToEndAudioTests.swift` | Hardware-free `AVAudioEngine.enableManualRenderingMode(.offline, ...)` sine/chirp generation, 200-cycle multi-format hot-swap stress, and a 10,800-second (3-hour) memory soak test. |
+| `LiveWhisperWindowingTests.swift` | `SpeechActivityDetector` adaptive thresholds, `TranscriptQualityFilter` repetition loop rejection, bleed deduplication, and $O(1)$ `IncrementalTranscriptWindow` freezing (`< 15 ms` across 3,000 passages). |
+| `WhisperPipelineTests.swift` | `Mono16kWindowReader` 10-minute chunked streaming, `findQuietDip` boundary handoff, and `< 5 ms` `abort_callback` cancellation. |
+| `OllamaClientTests.swift` | Injected `URLProtocol` streaming NDJSON tests, mid-stream error propagation, HTTP 404 mapping, `extractPartialJSONAnswer`, and `num_ctx = 8192` enforcement. |
+| `ObservableStoreTests.swift` | `withObservationTracking` proof that 1,000 `AudioMeterModel` ticks cause `0` invalidations on `NoteStore` or `RecordingSession`, `NoteExporter` Markdown checks (with and without transcript), view modes, waveform extraction, and unlocked sidebar browsing mid-recording. |
+| `LifecycleAndUXTests.swift` | `⌘Q` termination flush, recovered recording banner flow, and debounced `Meeting.json` edit persistence checks. |
+
+## Verification gates
+
+```sh
+# Fast unit and offline audio tests
+make test
+
+# Full Thread Sanitizer run (-sanitize=thread)
+TSAN=1 make test
+
+# Complete release verification gate (scripts/verify_audio.sh)
+make verify
+```
+
+`make verify` executes six automated checks in order:
+
+<Steps>
+
+1. Clean Swift 6 compilation with `-strict-concurrency=complete`.
+2. `otool -l` verification that `LC_BUILD_VERSION minos` is `15.0` (never accidentally stamped to a newer host SDK).
+3. `codesign --verify --deep --strict` plus Hardened Runtime and entitlements audit, confirming zero non-system `/opt/homebrew` library references remain outside `@rpath/`.
+4. Standard test run (`make test`).
+5. Thread Sanitizer test run (`TSAN=1 make test`).
+6. `leaks --atExit` check on the test runner confirming `0` memory leaks.
+
+</Steps>
+
+## Manual hardware spot-checks before release
+
+Offline `AVAudioEngine` tests cover concurrency, resampling math, and crash repair, while physical macOS audio hardware benefits from a quick interactive checklist before tagging a release:
+
+1. **USB mic hot-swap:** Start recording (`⌘⇧R`), unplug a USB mic, and confirm the dock updates `activeMicName` and recording continues seamlessly on the built-in mic.
+2. **Bluetooth A2DP to HFP transition:** Join a call on AirPods mid-recording and confirm both `Microphone.caf` and `Call.caf` stay pitch-accurate and time-aligned.
+3. **Sleep and wake:** Close the MacBook lid for 15 seconds mid-recording, reopen it, and confirm the sleep banner appears and capture resumes into the same `.caf` files.
+4. **`⌘Q` vs. `kill -9`:** Quit cleanly mid-recording (confirming instant playback on relaunch), then test `kill -9` mid-recording and confirm the launch crash-recovery banner repairs the `.caf` header.
+5. **Hardware mute:** Mute via Control Center or AirPods stem and confirm `"Microphone is muted"` appears within seconds.
+6. **Ollama mid-stream cancel:** Trigger Ask Margin, click Stop mid-sentence, and verify immediate cancellation with no hung state.

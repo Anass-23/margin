@@ -1,0 +1,74 @@
+---
+title: Interactive Audio Lab
+description: Synchronized A/B listening demos generated locally with Qwen3-TTS, demonstrating bilingual capture, speaker bleed, Bluetooth HFP rate bugs, and adaptive energy VAD.
+---
+
+import AudioCompare from '../../components/AudioCompare.astro';
+
+Every clip below is generated directly from the local 48 kHz `.caf` tracks in `notebooks/samples/` (synthesized with `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`) and transcoded to web-ready MP3 during `make docs`. Click **A / B** while a clip is playing to switch tracks cleanly.
+
+## 1. Bilingual dual-track meetings (English and Spanish)
+
+Both meetings were synthesized as separate `Microphone` and `Call` tracks, recorded in Margin's 68-byte 48 kHz Float32 `.caf` format, and transcribed automatically with local `whisper-large-v3-turbo` (`-l auto`).
+
+<AudioCompare
+  title="Bilingual Dual-Track Recordings"
+  subtitle="Switch between the English (Alice & Anass) and Spanish (Bob & Alice) meetings"
+  labelA="English (Alice & Anass)"
+  labelB="Spanish (Bob & Alice)"
+  srcA="/audio/en_meeting_mix.mp3"
+  srcB="/audio/es_meeting_mix.mp3"
+  noteA="English (48.1 s): Alice (Call) and Anass (Microphone) discussing flat architecture, explicit ownership, and deterministic tests."
+  noteB="Spanish (39.4 s): Bob (Microphone) and Alice (Call) reviewing 48 kHz Float32 capture, VAD silence stripping, and bleed deduplication."
+  sync={false}
+/>
+
+## 2. Speaker-to-mic acoustic bleed (headphones vs. laptop speakers)
+
+When you take a call on laptop speakers, the remote speaker (`Call`) leaks back into your `Microphone` track roughly `28 ms` later, rolled off above `3.4 kHz` by the room and quieter by `~13 dB`. Toggle between **Dry Mic** and **Mic + Bleed** around `0:08` and `0:29` to hear Alice leaking into Bob's microphone, which Margin's `TranscriptQualityFilter` catches and drops (`Jaccard = 0.90` and `1.00`, `Call RMS * 1.35 >= Mic RMS`).
+
+<AudioCompare
+  title="Cross-Track Acoustic Bleed Comparison (Synced A/B)"
+  subtitle="Flip live at 0:08 or 0:29 to hear remote speaker bleed enter the local microphone"
+  labelA="A · Dry Mic (Headphones)"
+  labelB="B · Mic + Speaker Bleed"
+  srcA="/audio/es_mic_dry.mp3"
+  srcB="/audio/es_mic_bleed.mp3"
+  noteA="Dry Microphone (headphones): Bob's voice only, with complete silence while Alice speaks on Call (0:08 to 0:17 and 0:29 to 0:37)."
+  noteB="Microphone + Laptop Speaker Bleed: Listen at 0:08 and 0:29 to hear Alice's muffled speaker echo inside Bob's Microphone track."
+  sync={true}
+/>
+
+## 3. Bluetooth HFP rate mismatch vs. Margin's polyphase resampler
+
+When AirPods switch from A2DP (`48 kHz`) to Hands-Free Profile (`16 kHz`) mid-call, writing raw `16 kHz` frames into a `48 kHz` file produces 3x speed and pitch distortion. Margin catches `kAudioDevicePropertyNominalSampleRate`, flushes the old converter's FIR tail, and resamples `16 kHz -> 48 kHz` cleanly.
+
+<AudioCompare
+  title="Bluetooth HFP 16 kHz to 48 kHz Handoff"
+  subtitle="Hear what happens when a recorder ignores hardware sample-rate changes"
+  labelA="A · Clean Resample (Margin)"
+  labelB="B · 3x Rate-Mismatch Bug"
+  srcA="/audio/hfp_clean_48k.mp3"
+  srcB="/audio/hfp_bug_3x.mp3"
+  noteA="Margin AudioTrackWriter: 16 kHz HFP input resampled cleanly to 48 kHz via polyphase FIR filtering, keeping pitch and timestamps locked."
+  noteB="Rate-mismatch bug: 16 kHz buffers stamped directly as 48 kHz without updating the converter, resulting in 3x chipmunk speed."
+  sync={false}
+/>
+
+## 4. Adaptive energy VAD under laptop fan noise
+
+Adding `-47 dBFS` low-frequency fan hum raises `SpeechActivityDetector`'s adaptive threshold from `0.0028` to `0.0105` automatically via the 15th-percentile noise estimator (`p15 * 2.5`), stripping 57.9% of empty audio before Whisper ever touches it.
+
+<AudioCompare
+  title="Noisy Input vs. VAD-Segmented Whisper Region"
+  subtitle="What enters SpeechActivityDetector vs. what actually reaches Whisper"
+  labelA="A · Full Noisy Track (39.4 s)"
+  labelB="B · VAD Region #1 (7.3 s)"
+  srcA="/audio/es_mic_noisy.mp3"
+  srcB="/audio/es_vad_region1.mp3"
+  noteA="Full 39.4 s Spanish Microphone track with -47 dBFS laptop fan hum. Notice the long stretches of empty hum between Bob's turns."
+  noteB="Extracted VAD speech region #1 (0.55 s to 7.80 s): padded 300 ms before onset and 350 ms after tail, skipping all empty silence."
+  sync={false}
+/>
+
+To inspect the underlying math, STFT and Log-Mel spectrograms, and full Python code behind these clips, open [Notebook 01](/notebooks/01-audio-capture-dsp-and-formats/) and [Notebook 02](/notebooks/02-spectrograms-vad-and-whisper/).

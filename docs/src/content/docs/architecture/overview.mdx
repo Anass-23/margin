@@ -1,0 +1,100 @@
+---
+title: System Overview
+description: On-disk storage invariants, Swift 6 module boundaries, @Observable state isolation, and execution queues.
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+import CodebaseGraph from '../../../components/CodebaseGraph.astro';
+
+Margin is organized into four clean layers with zero external Swift packages: immutable `Models`, low-level `Services` (CoreAudio, `whisper.cpp`, Ollama, Markdown export, local usage metrics), `@MainActor @Observable` `ViewModels`, and declarative SwiftUI `Views`.
+
+## On-disk storage layout
+
+All persistent data lives locally under `~/Library/Application Support/Margin/`:
+
+<FileTree>
+- Margin/
+  - Projects.json Project list (`id`, `name`, `colorID`, `icon`)
+  - Templates.json Custom local AI summary templates
+  - Models/
+    - ggml-large-v3-turbo.bin Downloaded or imported whisper.cpp GGML weights
+  - Meetings/
+    - 2026-12-13T14-00-00Z-A1B2C3/
+      - Meeting.json Meeting title, project link, and structured note blocks
+      - SessionJournal.json Transient crash marker (present only while recording)
+      - Microphone.caf 48 kHz mono 32-bit Float PCM microphone track
+      - Call.caf 48 kHz mono 32-bit Float PCM call track (omitted if silent)
+      - Whisper-transcript.json Confirmed transcript passages
+      - Whisper-report.json Structured meeting brief
+      - Chat.json Grounded Q&A turns with passage citations
+      - Attachments/ Inline note images, PDFs, files, and chat images
+</FileTree>
+
+### Persistence invariants
+
+- **Atomic JSON writes:** Every JSON file (`Projects.json`, `Templates.json`, `Meeting.json`, `Whisper-transcript.json`, `Whisper-report.json`, `Chat.json`, `SessionJournal.json`) is written with `.atomic` rename semantics so readers never observe partial files.
+- **Trash-first deletion:** Deleting a meeting moves its directory to macOS Trash via `FileManager.default.trashItem` instead of unlinking it permanently.
+- **Model-scoped cache files:** Non-default Whisper or Ollama model selections hash into a 12-hex SHA-256 filename suffix (`Engines.swift`) so cached transcripts and briefs never collide across models.
+
+## Interactive codebase dependency graph
+
+Auto-generated directly from `Sources/**/*.swift` during `make docs`. Filter by architectural layer, search by Swift type name, or click any file node to trace its incoming and outgoing dependencies.
+
+<CodebaseGraph />
+
+## Module and source map
+
+| Path | Responsibility |
+| :--- | :--- |
+| `Sources/App/MarginApp.swift` | `@main` entry point, `NSApplicationDelegateAdaptor` `⌘Q` graceful recording flush, `Window` + `MenuBarExtra`, global shortcuts (`⌘N`, `⌘K`, `⌘⇧R`, `⌘1–⌘5`, `⌘J`, `⌘⇧U`). |
+| `Sources/Bridging/WhisperBridge.h` | Minimal C bridging header importing `<whisper.h>` and `<ggml-backend.h>`. |
+| `Sources/Models/*.swift` | Value-type persistence schemas (`MeetingDetails`, `Passage`, `MeetingReport`, `ChatTurn`), hardware profiler (`HardwareSpecs`), 5-tier model recommendation engine (`ModelCatalog`), preferences, and typed domain errors (`AppErrors.swift`). |
+| `Sources/Services/Audio/AudioRingBuffer.swift` | `@convention(c)` `cAudioIOProc`, `IOFormatConfig`, and 128-byte padded wait-free SPSC ring buffer mixing 16/24/32-bit Int and 32/64-bit Float to mono `Float32`. |
+| `Sources/Services/Audio/AudioTrackWriter.swift` | Raw POSIX `.caf` writer, zero-steady-state-alloc single-pass `AVAudioConverter` resamplers, 60 s `LiveAudioFeed`, disk-space guard, and `RecordingJournal` repair. |
+| `Sources/Services/Audio/Recorder.swift` | Dual-track coordinator owning `controlQueue` and `writerQueue`, 15 ms drain timer, sleep/wake auto-resume, `MicHealthMonitor`, and 16 Hz `AudioTelemetry`. |
+| `Sources/Services/Audio/MicrophoneEngine.swift` | CoreAudio HAL input `AudioDeviceIOProc` engine with hot-swap listeners, default-input fallback, `coreaudiod` restart recovery, and exponential backoff. |
+| `Sources/Services/Audio/ProcessTapEngine.swift` | macOS 15+ `CATapDescription` and private `AudioAggregateDevice` system/app call tap with child-helper tracking, Bluetooth HFP rate discovery, and silent-tap watchdog. |
+| `Sources/Services/Audio/CallDetector.swift` | Event-driven `CallMonitor` subscribing to CoreAudio process activity to detect live calls without polling. |
+| `Sources/Services/Audio/WhisperEngine.swift` | Dedicated serial `DispatchQueue` (`Margin.whisper.inference`) around `whisper.cpp` with `flash_attn`, `< 5 ms` `abort_callback`, and unified-memory eviction. |
+| `Sources/Services/Audio/WhisperTranscriptionService.swift` | Post-recording 10-minute chunked `.caf` streamer (`Mono16kWindowReader`) with 1 s `findQuietDip` handoff, VAD segmentation, and cross-track deduplication. |
+| `Sources/Services/Audio/LiveWhisper.swift` | Streaming live draft `actor`, SIMD `SpeechActivityDetector`, `TranscriptQualityFilter`, and $O(1)$ `IncrementalTranscriptWindow`. |
+| `Sources/Services/AI/OllamaClient.swift` | Unified `Codable` HTTP and NDJSON streaming client (`URLSession.bytes.lines`) and value-type `JSONSchema`. |
+| `Sources/Services/AI/MeetingAIService.swift` | Structured brief synthesis, follow-up email drafting, grounded multimodal Ask Margin with live partial JSON `"answer"` streaming, and project naming (`num_ctx = 8192`). |
+| `Sources/Services/Editor/NoteExporter.swift` | `@MainActor` Markdown exporter supporting full file export (with transcript) and clean clipboard copy (`includeTranscript: false`). |
+| `Sources/Services/System/UsageMetricsService.swift` | Local library scanner computing meetings, recorded minutes, and estimated token throughput for Usage Explorer. |
+| `Sources/ViewModels/*.swift` | `@Observable` `NoteStore`, `RecordingSession`, leaf `AudioMeterModel`, `AudioPlayerController`, `ComposerDictationController`, `RuntimeViewModel` (telemetry + resumable downloads), and `NoteEditorController`. |
+| `Sources/Views/Settings/*.swift` | Split-sidebar Settings (`SettingsView`, `SettingsShared`) with Bento Overview, Audio & Privacy TCC health, Speech & Intelligence advisors, local storage breakdown, and About. |
+| `Sources/Views/Animations/IntroAnimations.swift` | 120 Hz `Canvas` flowing radial wave micro-pill launch intro (`FullWindowIntroOverlay`, off-by-default repeat toggle), vector `MarginMarkView`, and shared `MarginBetaPill`. |
+
+## SwiftUI `@Observable` state architecture
+
+Margin separates UI state into focused `@MainActor @Observable` stores so high-frequency audio meters never trigger redraws across the document editor:
+
+```mermaid
+flowchart TD
+    App["MarginApp (@main)"] --> Store["NoteStore (@Observable)<br/>Projects, Drafts, Transcripts, Reports, Chat"]
+    App --> Stats["RuntimeViewModel (@Observable)<br/>Ollama Status, Model Catalog, Telemetry"]
+    Store --> Rec["RecordingSession (@Observable)<br/>Phase Enum, CallMonitor, LiveWhisper"]
+    Store --> Player["AudioPlayerController (@Observable)<br/>Dual-Track Playback, Waveform & Passage Sync"]
+    Rec --> Meters["AudioMeterModel (@Observable Leaf)<br/>micLevel, callLevel (~16 Hz)"]
+
+    Meters -.->|"Observed ONLY by"| Dock["RecordingDockMeterView"]
+    Store -.->|"Zero meter invalidations"| Editor["NotebookWindow & NoteEditorView"]
+```
+
+Two practical consequences fall straight out of this layout:
+
+1. **Zero editor redraws during recording:** `AudioMeterModel` is read exclusively by `RecordingDockMeterView`. Verified in `ObservableStoreTests` via `withObservationTracking`: 1,000 meter ticks trigger `0` invalidations on `NoteStore` or `RecordingSession`.
+2. **Unlocked sidebar browsing mid-call:** `RecordingSession.phase` anchors active capture to `.recording(startedAt: Date, folder: URL)`. Users can click into any older meeting note and edit text while the current call keeps recording cleanly in the background.
+
+## Threading and queue bounds
+
+| Execution Context | Primitive | Capacity / Cadence | Invariants |
+| :--- | :--- | :--- | :--- |
+| `HALB_IOThread` | `@convention(c) cAudioIOProc` | Hardware slice (`32–1024` frames) | Zero heap allocs, zero Swift ARC, zero locks, zero ObjC calls, zero syscalls. |
+| `AudioRingBuffer` | SPSC `Atomic<Int>` + 128 B pad | `262,144` frames (`5.46 s` at 48 kHz, 1 MB/track) | Producer owns `writeIndex`, `writerQueue` owns `readIndex`. Overflow counts atomically without blocking. |
+| `Margin.audio.control` | Serial `DispatchQueue` | Event-driven | Owns `MicrophoneEngine`, `ProcessTapEngine`, HAL property listeners, sleep/wake transitions, and rebuild backoff. |
+| `Margin.audio.writer` | Serial `DispatchQueue` | `15 ms` timer (`2 ms` leeway, ~0.3% ring occupancy) | Sole consumer of both rings and sole owner of POSIX `fd`s and reusable `AVAudioConverter` scratch buffers. |
+| `LiveAudioFeed` | `Synchronization.Mutex` ring | `960,000` frames (`60.0 s` at 16 kHz, 3.84 MB/track) | Hard-capped at `<= 7.68 MB` dual-track across multi-hour calls even if `LiveWhisper` stalls. |
+| `Margin.whisper.inference` | Serial `DispatchQueue` | Per speech window | Keeps blocking C `whisper_init_*` and `whisper_full` completely off Swift's cooperative pool. |
+| `@MainActor` UI | `@Observable` models | ~`16 Hz` meter updates | Only `RecordingDockMeterView` subscribes to `AudioMeterModel`. |

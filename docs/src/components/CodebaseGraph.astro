@@ -1,0 +1,609 @@
+---
+import graphData from '../data/codebase-graph.json';
+
+const totalFiles = graphData.nodes.length;
+const totalEdges = graphData.edges.length;
+const totalLines = graphData.nodes.reduce((acc, n) => acc + n.lines, 0);
+---
+
+<div class="m-cg not-content" data-codebase-graph>
+  <div class="m-cg-toolbar">
+    <div class="m-cg-filters" data-cg-filters>
+      <button type="button" class="m-cg-pill active" data-layer="ALL">All ({totalFiles})</button>
+      <button type="button" class="m-cg-pill" data-layer="App">App</button>
+      <button type="button" class="m-cg-pill" data-layer="ViewModels">ViewModels</button>
+      <button type="button" class="m-cg-pill" data-layer="Audio">Audio</button>
+      <button type="button" class="m-cg-pill" data-layer="AI">AI</button>
+      <button type="button" class="m-cg-pill" data-layer="Support">Editor &amp; System</button>
+      <button type="button" class="m-cg-pill" data-layer="Models">Models</button>
+      <button type="button" class="m-cg-pill" data-layer="Views">Views</button>
+    </div>
+    <div class="m-cg-controls">
+      <input
+        type="search"
+        class="m-cg-search"
+        data-cg-search
+        placeholder="Filter file or Swift type..."
+        aria-label="Filter Swift files"
+      />
+      <button type="button" class="m-cg-reset" data-cg-reset title="Reset selection">Reset</button>
+    </div>
+  </div>
+
+  <div class="m-cg-stage">
+    <svg class="m-cg-svg" data-cg-svg viewBox="0 0 980 540" role="img" aria-label="Interactive Margin Swift dependency graph"></svg>
+    <div class="m-cg-legend">
+      <span><i style="background:#eab308"></i> Selected</span>
+      <span><i style="background:#3b82f6"></i> Outgoing dep</span>
+      <span><i style="background:#10b981"></i> Used by</span>
+      <span class="m-cg-stats">{totalFiles} Swift files · {totalEdges} edges · {totalLines.toLocaleString()} LOC</span>
+    </div>
+  </div>
+
+  <div class="m-cg-inspector" data-cg-inspector>
+    <div class="m-cg-ins-head">
+      <div>
+        <span class="m-cg-ins-layer" data-cg-layer>Services · Audio</span>
+        <strong class="m-cg-ins-path" data-cg-path>Select any node to inspect dependencies</strong>
+      </div>
+      <span class="m-cg-ins-loc" data-cg-loc></span>
+    </div>
+    <div class="m-cg-ins-types" data-cg-types></div>
+    <div class="m-cg-ins-cols">
+      <div>
+        <div class="m-cg-ins-sub">Depends on (<span data-cg-out-count>0</span>)</div>
+        <div class="m-cg-chips" data-cg-out></div>
+      </div>
+      <div>
+        <div class="m-cg-ins-sub">Used by (<span data-cg-in-count>0</span>)</div>
+        <div class="m-cg-chips" data-cg-in></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="application/json" data-cg-payload set:html={JSON.stringify(graphData)} />
+</div>
+
+<script>
+  type GraphNode = {
+    id: string;
+    name: string;
+    path: string;
+    layer: string;
+    layerLabel: string;
+    lines: number;
+    types: string[];
+    x?: number;
+    y?: number;
+    r?: number;
+  };
+  type GraphEdge = { source: string; target: string };
+  type GraphPayload = { nodes: GraphNode[]; edges: GraphEdge[] };
+
+  const LAYER_STYLE: Record<string, { col: number; color: string; label: string }> = {
+    App:        { col: 0, color: '#eab308', label: 'App' },
+    Views:      { col: 1, color: '#a855f7', label: 'Views' },
+    ViewModels: { col: 2, color: '#3b82f6', label: 'ViewModels' },
+    Audio:      { col: 3, color: '#f59e0b', label: 'Audio' },
+    AI:         { col: 4, color: '#10b981', label: 'AI' },
+    Support:    { col: 4, color: '#06b6d4', label: 'Editor / Sys' },
+    Models:     { col: 5, color: '#71717a', label: 'Models' },
+  };
+
+  document.querySelectorAll<HTMLElement>('[data-codebase-graph]').forEach((root) => {
+    if (root.dataset.cgBound === '1') return;
+    root.dataset.cgBound = '1';
+
+    const payloadEl = root.querySelector<HTMLScriptElement>('[data-cg-payload]')!;
+    const data: GraphPayload = JSON.parse(payloadEl.textContent || '{}');
+    const svg = root.querySelector<SVGSVGElement>('[data-cg-svg]')!;
+    const searchInput = root.querySelector<HTMLInputElement>('[data-cg-search]')!;
+    const filterBtns = root.querySelectorAll<HTMLButtonElement>('[data-layer]');
+    const resetBtn = root.querySelector<HTMLButtonElement>('[data-cg-reset]')!;
+
+    const elLayer = root.querySelector<HTMLElement>('[data-cg-layer]')!;
+    const elPath = root.querySelector<HTMLElement>('[data-cg-path]')!;
+    const elLoc = root.querySelector<HTMLElement>('[data-cg-loc]')!;
+    const elTypes = root.querySelector<HTMLElement>('[data-cg-types]')!;
+    const elOut = root.querySelector<HTMLElement>('[data-cg-out]')!;
+    const elIn = root.querySelector<HTMLElement>('[data-cg-in]')!;
+    const elOutCount = root.querySelector<HTMLElement>('[data-cg-out-count]')!;
+    const elInCount = root.querySelector<HTMLElement>('[data-cg-in-count]')!;
+
+    const nodeMap = new Map<string, GraphNode>();
+    const outAdj = new Map<string, string[]>();
+    const inAdj = new Map<string, string[]>();
+
+    data.nodes.forEach((n) => {
+      nodeMap.set(n.id, n);
+      outAdj.set(n.id, []);
+      inAdj.set(n.id, []);
+    });
+    data.edges.forEach((e) => {
+      outAdj.get(e.source)?.push(e.target);
+      inAdj.get(e.target)?.push(e.source);
+    });
+
+    // Compute clean architectural column layout (6 columns across 980x540)
+    const W = 980;
+    const H = 540;
+    const colXs = [68, 220, 390, 560, 735, 902];
+    const colBuckets: GraphNode[][] = [[], [], [], [], [], []];
+
+    data.nodes.forEach((n) => {
+      const col = LAYER_STYLE[n.layer]?.col ?? 4;
+      colBuckets[col].push(n);
+    });
+
+    colBuckets.forEach((bucket, colIdx) => {
+      bucket.sort((a, b) => b.lines - a.lines);
+      const count = bucket.length;
+      const topPad = 58;
+      const botPad = 30;
+      const usableH = H - topPad - botPad;
+      bucket.forEach((n, i) => {
+        const frac = count === 1 ? 0.5 : i / (count - 1);
+        // Slight horizontal stagger in dense columns so labels stay readable
+        const stagger = count > 9 ? (i % 2 === 0 ? -18 : 18) : 0;
+        n.x = colXs[colIdx] + stagger;
+        n.y = topPad + frac * usableH;
+        n.r = Math.max(5.5, Math.min(12, 4.5 + Math.sqrt(n.lines) * 0.22));
+      });
+    });
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const makeEl = (tag: string, attrs: Record<string, string | number>) => {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      return el;
+    };
+
+    // Column headers
+    const headersGroup = makeEl('g', { class: 'cg-headers' });
+    const colTitles = ['App', 'Views', 'ViewModels', 'Audio Engine', 'AI & System', 'Models'];
+    colTitles.forEach((title, idx) => {
+      const t = makeEl('text', {
+        x: colXs[idx],
+        y: 24,
+        'text-anchor': 'middle',
+        class: 'cg-col-title',
+      });
+      t.textContent = title;
+      headersGroup.appendChild(t);
+    });
+
+    const edgesGroup = makeEl('g', { class: 'cg-edges' });
+    const nodesGroup = makeEl('g', { class: 'cg-nodes' });
+    svg.appendChild(headersGroup);
+    svg.appendChild(edgesGroup);
+    svg.appendChild(nodesGroup);
+
+    const edgeEls: { el: SVGPathElement; source: string; target: string }[] = [];
+    data.edges.forEach((e) => {
+      const a = nodeMap.get(e.source);
+      const b = nodeMap.get(e.target);
+      if (!a || !b) return;
+      const dx = (b.x! - a.x!) * 0.45;
+      const dy = Math.abs(b.x! - a.x!) < 45 ? 36 : 0;
+      const d = `M ${a.x} ${a.y} C ${a.x! + dx + dy} ${a.y}, ${b.x! - dx + dy} ${b.y}, ${b.x} ${b.y}`;
+      const path = makeEl('path', { d, class: 'cg-edge' }) as SVGPathElement;
+      edgesGroup.appendChild(path);
+      edgeEls.push({ el: path, source: e.source, target: e.target });
+    });
+
+    const nodeEls = new Map<string, SVGGElement>();
+    data.nodes.forEach((n) => {
+      const g = makeEl('g', { class: 'cg-node', transform: `translate(${n.x}, ${n.y})` }) as SVGGElement;
+      const col = LAYER_STYLE[n.layer]?.color ?? '#a1a1aa';
+      const circle = makeEl('circle', { r: n.r!, fill: col, class: 'cg-circle' });
+      const label = makeEl('text', {
+        y: (n.r! + 11),
+        'text-anchor': 'middle',
+        class: 'cg-label',
+      });
+      label.textContent = n.name.length > 18 ? n.name.slice(0, 16) + '…' : n.name;
+      g.appendChild(circle);
+      g.appendChild(label);
+      g.addEventListener('click', () => selectNode(n.id));
+      nodesGroup.appendChild(g);
+      nodeEls.set(n.id, g);
+    });
+
+    let activeLayer = 'ALL';
+    let query = '';
+    let selectedId: string | null = 'Sources/Services/Audio/Recorder.swift';
+    if (!nodeMap.has(selectedId)) selectedId = data.nodes[0]?.id ?? null;
+
+    function renderState() {
+      const q = query.trim().toLowerCase();
+      const matched = new Set<string>();
+      data.nodes.forEach((n) => {
+        const layerOk = activeLayer === 'ALL' || n.layer === activeLayer;
+        const textOk =
+          !q ||
+          n.name.toLowerCase().includes(q) ||
+          n.path.toLowerCase().includes(q) ||
+          n.types.some((t) => t.toLowerCase().includes(q));
+        if (layerOk && textOk) matched.add(n.id);
+      });
+
+      const outSet = new Set(selectedId ? outAdj.get(selectedId) || [] : []);
+      const inSet = new Set(selectedId ? inAdj.get(selectedId) || [] : []);
+
+      nodeEls.forEach((g, id) => {
+        const isSel = id === selectedId;
+        const isOut = outSet.has(id);
+        const isIn = inSet.has(id);
+        const visible = matched.has(id);
+
+        g.classList.toggle('is-selected', isSel);
+        g.classList.toggle('is-out', !isSel && isOut);
+        g.classList.toggle('is-in', !isSel && isIn);
+        g.classList.toggle('is-dim', !visible || (!!selectedId && !isSel && !isOut && !isIn));
+      });
+
+      edgeEls.forEach(({ el, source, target }) => {
+        const isOut = selectedId === source;
+        const isIn = selectedId === target;
+        const vis = matched.has(source) && matched.has(target);
+        el.classList.toggle('is-out', isOut);
+        el.classList.toggle('is-in', isIn);
+        el.classList.toggle('is-dim', !vis || (!!selectedId && !isOut && !isIn));
+      });
+
+      // Update inspector
+      const sel = selectedId ? nodeMap.get(selectedId) : null;
+      if (!sel) {
+        elLayer.textContent = 'Codebase';
+        elPath.textContent = 'Click any Swift file node to inspect its dependency neighborhood';
+        elLoc.textContent = '';
+        elTypes.innerHTML = '';
+        elOut.innerHTML = '';
+        elIn.innerHTML = '';
+        elOutCount.textContent = '0';
+        elInCount.textContent = '0';
+        return;
+      }
+
+      elLayer.textContent = sel.layerLabel;
+      elPath.textContent = sel.path;
+      elLoc.textContent = `${sel.lines.toLocaleString()} lines`;
+      elTypes.innerHTML = sel.types.length
+        ? sel.types.map((t) => `<span class="m-cg-type">${t}</span>`).join('')
+        : '<span class="m-cg-empty">Extensions / helpers</span>';
+
+      const outs = (outAdj.get(sel.id) || []).map((id) => nodeMap.get(id)!).filter(Boolean);
+      const ins = (inAdj.get(sel.id) || []).map((id) => nodeMap.get(id)!).filter(Boolean);
+      elOutCount.textContent = String(outs.length);
+      elInCount.textContent = String(ins.length);
+
+      const renderChips = (container: HTMLElement, list: GraphNode[], cls: string) => {
+        container.innerHTML = '';
+        if (!list.length) {
+          container.innerHTML = '<span class="m-cg-empty">None</span>';
+          return;
+        }
+        list.forEach((item) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `m-cg-chip ${cls}`;
+          btn.textContent = item.name;
+          btn.title = item.path;
+          btn.addEventListener('click', () => selectNode(item.id));
+          container.appendChild(btn);
+        });
+      };
+
+      renderChips(elOut, outs, 'out');
+      renderChips(elIn, ins, 'in');
+    }
+
+    function selectNode(id: string | null) {
+      selectedId = id;
+      renderState();
+    }
+
+    filterBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeLayer = btn.dataset.layer || 'ALL';
+        filterBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        selectedId = null;
+        renderState();
+      });
+    });
+
+    searchInput.addEventListener('input', () => {
+      query = searchInput.value;
+      selectedId = null;
+      renderState();
+    });
+
+    resetBtn.addEventListener('click', () => {
+      activeLayer = 'ALL';
+      query = '';
+      searchInput.value = '';
+      filterBtns.forEach((b) => b.classList.toggle('active', b.dataset.layer === 'ALL'));
+      selectedId = 'Sources/Services/Audio/Recorder.swift';
+      renderState();
+    });
+
+    renderState();
+  });
+</script>
+
+<style>
+  .m-cg {
+    background: var(--gray-7);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 0.9rem;
+    padding: 1rem 1.1rem;
+    margin: 1.4rem 0;
+  }
+
+  .m-cg-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .m-cg-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .m-cg-pill {
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    background: var(--background);
+    color: var(--gray-4);
+    font-size: 0.76rem;
+    font-weight: 550;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+
+  .m-cg-pill.active,
+  .m-cg-pill:hover {
+    background: var(--foreground);
+    color: var(--background);
+    border-color: var(--foreground);
+  }
+
+  .m-cg-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .m-cg-search {
+    background: var(--background);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 0.5rem;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.78rem;
+    color: var(--foreground);
+    width: 190px;
+  }
+
+  .m-cg-reset {
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    background: var(--background);
+    color: var(--gray-3);
+    border-radius: 0.5rem;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.76rem;
+    cursor: pointer;
+  }
+
+  .m-cg-stage {
+    background: var(--background);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 0.75rem;
+    overflow: hidden;
+  }
+
+  .m-cg-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+
+  .m-cg-svg :global(.cg-col-title) {
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    fill: var(--gray-4);
+  }
+
+  .m-cg-svg :global(.cg-edge) {
+    fill: none;
+    stroke: var(--gray-5);
+    stroke-width: 1;
+    opacity: 0.22;
+    transition: opacity 0.15s ease, stroke-width 0.15s ease;
+  }
+
+  .m-cg-svg :global(.cg-edge.is-dim) {
+    opacity: 0.04;
+  }
+
+  .m-cg-svg :global(.cg-edge.is-out) {
+    stroke: #3b82f6;
+    stroke-width: 1.9;
+    opacity: 0.9;
+  }
+
+  .m-cg-svg :global(.cg-edge.is-in) {
+    stroke: #10b981;
+    stroke-width: 1.9;
+    opacity: 0.9;
+  }
+
+  .m-cg-svg :global(.cg-node) {
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+
+  .m-cg-svg :global(.cg-node.is-dim) {
+    opacity: 0.16;
+  }
+
+  .m-cg-svg :global(.cg-circle) {
+    stroke: var(--background);
+    stroke-width: 2;
+    transition: transform 0.15s ease;
+  }
+
+  .m-cg-svg :global(.cg-node.is-selected .cg-circle) {
+    fill: var(--m-gold) !important;
+    stroke: var(--foreground);
+    stroke-width: 2.6;
+  }
+
+  .m-cg-svg :global(.cg-label) {
+    font-size: 9.5px;
+    font-family: var(--sl-font-mono);
+    fill: var(--gray-3);
+    pointer-events: none;
+  }
+
+  .m-cg-svg :global(.cg-node.is-selected .cg-label) {
+    fill: var(--foreground);
+    font-weight: 700;
+    font-size: 10.5px;
+  }
+
+  .m-cg-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.5rem 0.9rem;
+    border-top: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    font-size: 0.74rem;
+    color: var(--gray-4);
+  }
+
+  .m-cg-legend i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    margin-right: 4px;
+  }
+
+  .m-cg-stats {
+    margin-left: auto;
+    font-family: var(--sl-font-mono);
+  }
+
+  .m-cg-inspector {
+    margin-top: 0.85rem;
+    background: var(--background);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 0.75rem;
+    padding: 0.9rem 1.05rem;
+  }
+
+  .m-cg-ins-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .m-cg-ins-layer {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--m-gold-strong);
+    background: var(--m-gold-soft);
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    margin-right: 0.5rem;
+  }
+
+  .m-cg-ins-path {
+    font-family: var(--sl-font-mono);
+    font-size: 0.84rem;
+    color: var(--foreground);
+  }
+
+  .m-cg-ins-loc {
+    font-family: var(--sl-font-mono);
+    font-size: 0.76rem;
+    color: var(--gray-4);
+  }
+
+  .m-cg-ins-types {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 0.65rem 0 0.8rem 0;
+  }
+
+  .m-cg-inspector :global(.m-cg-type) {
+    font-family: var(--sl-font-mono);
+    font-size: 0.73rem;
+    background: var(--gray-7);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    color: var(--foreground);
+    padding: 0.14rem 0.48rem;
+    border-radius: 0.4rem;
+  }
+
+  .m-cg-ins-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.9rem;
+    border-top: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    padding-top: 0.7rem;
+  }
+
+  .m-cg-ins-sub {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--gray-4);
+    margin-bottom: 0.4rem;
+  }
+
+  .m-cg-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .m-cg-inspector :global(.m-cg-chip) {
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    background: var(--gray-7);
+    color: var(--foreground);
+    font-family: var(--sl-font-mono);
+    font-size: 0.73rem;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+
+  .m-cg-inspector :global(.m-cg-chip.out:hover) {
+    border-color: #3b82f6;
+  }
+
+  .m-cg-inspector :global(.m-cg-chip.in:hover) {
+    border-color: #10b981;
+  }
+
+  .m-cg-inspector :global(.m-cg-empty) {
+    font-size: 0.76rem;
+    color: var(--gray-4);
+  }
+</style>

@@ -1,0 +1,369 @@
+@import 'katex/dist/katex.min.css';
+
+/* Give documentation pages generous horizontal reading space */
+:root {
+  --sidebar-width: 16.5rem;
+  --content-max-width: 62rem;
+  --container-max-width: 1680px;
+}
+
+/* Top-left navbar unified Margin wordmark lockup */
+.site-title .logo {
+  height: 32px !important;
+  width: auto !important;
+  max-height: 32px !important;
+  max-width: none !important;
+}
+
+.nav-bar a {
+  white-space: nowrap;
+}
+
+.site-title .title-text.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* Prevent narrow clipping on wide Markdown tables */
+.sl-markdown-content table {
+  display: table !important;
+  width: 100% !important;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.sl-markdown-content th,
+.sl-markdown-content td {
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+.sl-markdown-content table:has(> thead > tr > th:nth-child(2):last-child) th:first-child,
+.sl-markdown-content table:has(> thead > tr > th:nth-child(2):last-child) td:first-child {
+  width: 34%;
+}
+
+.sl-markdown-content td code {
+  white-space: normal;
+  word-break: break-word;
+}
+
+/* Clean sidebar spacing, full-width pills, and refined yellow badge */
+.sidebar-entries ul,
+.entry-group ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.entry-link {
+  height: auto !important;
+  min-height: 2rem;
+}
+
+.entry-link-inner {
+  width: 100%;
+  padding: 0.36rem 0.65rem !important;
+  line-height: 1.35 !important;
+  border-radius: 0.45rem !important;
+  gap: 0.5rem;
+}
+
+.entry-badge {
+  margin-left: auto !important;
+  background-color: var(--m-gold-soft) !important;
+  color: var(--m-gold-strong) !important;
+  border: 1px solid var(--m-gold-border);
+  font-size: 0.67rem !important;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  padding: 0.16rem 0.42rem !important;
+  border-radius: 0.35rem !important;
+  line-height: 1 !important;
+}
+
+@media (max-width: 768px) {
+  .sl-markdown-content table {
+    display: block !important;
+    table-layout: auto;
+    overflow-x: auto;
+  }
+}
+
+:root[data-theme='light'] {
+  --m-gold: #ca8a04;
+  --m-gold-strong: #a16207;
+  --m-gold-soft: rgba(234, 179, 8, 0.14);
+  --m-gold-border: rgba(202, 138, 4, 0.35);
+  --sl-color-text-accent: #b45309;
+  --sl-color-accent: #ca8a04;
+  --sl-color-accent-high: #854d0e;
+  --sl-color-accent-low: #fef9c3;
+}
+
+:root[data-theme='dark'] {
+  --m-gold: #facc15;
+  --m-gold-strong: #fde047;
+  --m-gold-soft: rgba(250, 204, 21, 0.12);
+  --m-gold-border: rgba(250, 204, 21, 0.38);
+  --sl-color-text-accent: #facc15;
+  --sl-color-accent: #eab308;
+  --sl-color-accent-high: #fef08a;
+  --sl-color-accent-low: rgba(250, 204, 21, 0.15);
+}
+
+/* Keep Lucode monochrome minimalism with crisp yellow accents on links, badges, and interactive focus */
+.sl-markdown-content a:not(.sl-link-button):not(.action) {
+  color: var(--m-gold-strong);
+  text-decoration-color: var(--m-gold-border);
+  text-underline-offset: 3px;
+}
+
+.sl-markdown-content a:not(.sl-link-button):not(.action):hover {
+  color: var(--m-gold);
+  text-decoration-color: var(--m-gold);
+}
+
+/* Mermaid container: dedicated toolbar + natural 1:1 SVG scaling + lightbox */
+.m-mermaid-wrap {
+  background: var(--gray-7);
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  border-radius: 0.85rem;
+  margin: 1.5rem 0;
+  overflow: hidden;
+  display: block;
+}
+
+.m-mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 0.85rem;
+  border-bottom: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  background: var(--background);
+}
+
+.m-mermaid-label {
+  font-size: 0.72rem;
+  font-weight: 550;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--gray-4);
+}
+
+.m-mermaid-canvas {
+  padding: 1.35rem 1.25rem;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.m-mermaid-canvas pre.mermaid {
+  background: transparent !important;
+  border: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.m-mermaid-canvas svg {
+  max-width: 100% !important;
+  height: auto !important;
+  display: block;
+}
+
+.m-mermaid-expand {
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  background: var(--gray-7);
+  color: var(--gray-3);
+  font-size: 0.72rem;
+  font-weight: 550;
+  padding: 0.2rem 0.56rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.m-mermaid-expand:hover {
+  border-color: var(--m-gold);
+  color: var(--foreground);
+}
+
+.m-mermaid-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(9, 9, 11, 0.82);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+}
+
+.m-mermaid-modal.open {
+  display: flex;
+}
+
+.m-mermaid-modal-inner {
+  width: min(94vw, 1340px);
+  max-height: 90vh;
+  overflow: auto;
+  background: var(--background);
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  border-radius: 1rem;
+  padding: 1.25rem 1.5rem 1.75rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.m-mermaid-modal-close {
+  align-self: flex-end;
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  background: var(--gray-7);
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-weight: 550;
+  padding: 0.3rem 0.7rem;
+  border-radius: 0.45rem;
+  cursor: pointer;
+}
+
+.m-mermaid-modal-body {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Notebook plots & audio players */
+.nb-plot {
+  border-radius: 0.65rem;
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  background: #ffffff;
+  padding: 0.5rem;
+  margin: 1rem 0;
+  width: 100%;
+  height: auto;
+}
+
+.nb-audio-card {
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  background: var(--gray-7);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.nb-audio-label {
+  font-size: 0.82rem;
+  font-weight: 550;
+  color: var(--foreground);
+  margin-bottom: 0.45rem;
+}
+
+.nb-audio-card audio {
+  width: 100%;
+  height: 36px;
+}
+
+.nb-stdout {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  background: var(--gray-7);
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  border-radius: 0.6rem;
+  padding: 0.8rem 1rem;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+}
+
+/* KaTeX overflow safety */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.35rem 0;
+}
+
+/* Hero visual & real Margin lockup polish */
+.hero[data-layout='centered-top'] {
+  padding-block-start: 3.5rem !important;
+  gap: 3rem !important;
+}
+
+.m-hero-lockup {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.35rem;
+}
+
+.m-hero-lockup img {
+  height: 62px;
+  width: auto !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
+:root[data-theme='light'] .m-lockup-dark {
+  display: none;
+}
+
+:root[data-theme='dark'] .m-lockup-light {
+  display: none;
+}
+
+.m-hero-subhead {
+  display: block;
+  font-size: 1.45rem;
+  font-weight: 500;
+  color: var(--gray-4);
+  letter-spacing: -0.02em;
+  margin-top: 0.25rem;
+}
+
+.hero-image img {
+  border-radius: 0.9rem;
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.08);
+}
+
+/* Minimal metrics strip on splash page */
+.m-stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.75rem;
+  margin: 0.5rem 0 2.5rem 0;
+}
+
+.m-stat {
+  background: var(--gray-7);
+  border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+  border-radius: 0.75rem;
+  padding: 1rem 1.15rem;
+}
+
+.m-stat-val {
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--foreground);
+  line-height: 1.2;
+}
+
+.m-stat-lbl {
+  font-size: 0.8rem;
+  color: var(--gray-4);
+  margin-top: 0.25rem;
+}

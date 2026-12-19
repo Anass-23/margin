@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" fill="none">
+  <defs>
+    <pattern id="dotGridDark" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#27272A" />
+    </pattern>
+  </defs>
+  <rect width="1120" height="420" rx="18" fill="#111113" />
+  <rect width="1120" height="420" rx="18" fill="url(#dotGridDark)" />
+  <rect x="0.5" y="0.5" width="1119" height="419" rx="17.5" stroke="#27272A" />
+
+  <!-- Top window bar -->
+  <circle cx="28" cy="26" r="5" fill="#3F3F46" />
+  <circle cx="46" cy="26" r="5" fill="#3F3F46" />
+  <circle cx="64" cy="26" r="5" fill="#3F3F46" />
+  <text x="560" y="30" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="12" font-weight="600" fill="#A1A1AA">Margin · Real-Time Apple Silicon Audio &amp; Local AI Pipeline</text>
+  <line x1="0" y1="48" x2="1120" y2="48" stroke="#27272A" />
+
+  <!-- Column 1: CoreAudio Capture -->
+  <rect x="44" y="88" width="210" height="110" rx="12" fill="#18181B" stroke="#27272A" />
+  <circle cx="66" cy="112" r="4.5" fill="#FACC15" />
+  <text x="79" y="116" font-family="-apple-system, Inter, sans-serif" font-size="11" font-weight="600" fill="#A1A1AA">MACH RT THREAD</text>
+  <text x="62" y="146" font-family="-apple-system, Inter, sans-serif" font-size="15" font-weight="650" fill="#FAFAFA">MicrophoneEngine</text>
+  <text x="62" y="168" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">cAudioIOProc · 0 allocs</text>
+
+  <rect x="44" y="222" width="210" height="110" rx="12" fill="#18181B" stroke="#27272A" />
+  <circle cx="66" cy="246" r="4.5" fill="#FACC15" />
+  <text x="79" y="250" font-family="-apple-system, Inter, sans-serif" font-size="11" font-weight="600" fill="#A1A1AA">MACOS 15 PROCESS TAP</text>
+  <text x="62" y="280" font-family="-apple-system, Inter, sans-serif" font-size="15" font-weight="650" fill="#FAFAFA">ProcessTapEngine</text>
+  <text x="62" y="302" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">CATapDescription</text>
+
+  <!-- Connectors 1 -> 2 -->
+  <path d="M 254 143 L 316 180" stroke="#52525B" stroke-width="1.5" />
+  <path d="M 254 277 L 316 240" stroke="#52525B" stroke-width="1.5" />
+
+  <!-- Column 2: Lock-Free SPSC Ring & Writer -->
+  <rect x="316" y="108" width="224" height="204" rx="14" fill="#18181B" stroke="#FACC15" stroke-width="1.4" />
+  <rect x="334" y="126" width="102" height="22" rx="11" fill="rgba(250, 204, 21, 0.16)" />
+  <text x="385" y="141" text-anchor="middle" font-family="-apple-system, Inter, sans-serif" font-size="10.5" font-weight="650" fill="#FACC15">WAIT-FREE SPSC</text>
+  <text x="334" y="176" font-family="-apple-system, Inter, sans-serif" font-size="16" font-weight="700" fill="#FAFAFA">AudioRingBuffer</text>
+  <text x="334" y="198" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">262,144 F32 (5.46 s)</text>
+  <text x="334" y="216" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">128B cache-line pad</text>
+  <line x1="334" y1="236" x2="522" y2="236" stroke="#27272A" />
+  <text x="334" y="260" font-family="-apple-system, Inter, sans-serif" font-size="14" font-weight="650" fill="#FAFAFA">AudioTrackWriter</text>
+  <text x="334" y="280" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">15 ms drain · 5 s fsync</text>
+  <text x="334" y="298" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">48 kHz CAF + 16 kHz feed</text>
+
+  <!-- Connectors 2 -> 3 -->
+  <path d="M 540 164 L 604 143" stroke="#52525B" stroke-width="1.5" />
+  <path d="M 540 256 L 604 277" stroke="#52525B" stroke-width="1.5" />
+
+  <!-- Column 3: Disk & Whisper -->
+  <rect x="604" y="88" width="218" height="110" rx="12" fill="#18181B" stroke="#27272A" />
+  <text x="622" y="114" font-family="-apple-system, Inter, sans-serif" font-size="11" font-weight="600" fill="#A1A1AA">CRASH-SAFE DISK</text>
+  <text x="622" y="144" font-family="-apple-system, Inter, sans-serif" font-size="15" font-weight="650" fill="#FAFAFA">68-Byte POSIX .caf</text>
+  <text x="622" y="166" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">mChunkSize = -1 live</text>
+
+  <rect x="604" y="222" width="218" height="110" rx="12" fill="#18181B" stroke="#27272A" />
+  <text x="622" y="248" font-family="-apple-system, Inter, sans-serif" font-size="11" font-weight="600" fill="#A1A1AA">METAL · 128-BIN MEL</text>
+  <text x="622" y="278" font-family="-apple-system, Inter, sans-serif" font-size="15" font-weight="650" fill="#FAFAFA">WhisperEngine</text>
+  <text x="622" y="300" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#A1A1AA">VAD + bleed dedup</text>
+
+  <!-- Connectors 3 -> 4 -->
+  <path d="M 822 143 L 878 180" stroke="#52525B" stroke-width="1.5" />
+  <path d="M 822 277 L 878 240" stroke="#52525B" stroke-width="1.5" />
+
+  <!-- Column 4: Local LLM & SwiftUI -->
+  <rect x="878" y="108" width="198" height="204" rx="14" fill="#FAFAFA" />
+  <rect x="896" y="128" width="84" height="22" rx="11" fill="#FACC15" />
+  <text x="938" y="143" text-anchor="middle" font-family="-apple-system, Inter, sans-serif" font-size="10.5" font-weight="700" fill="#18181B">LOCAL AI</text>
+  <text x="896" y="178" font-family="-apple-system, Inter, sans-serif" font-size="16" font-weight="700" fill="#18181B">OllamaClient</text>
+  <text x="896" y="200" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#52525B">num_ctx = 8192</text>
+  <text x="896" y="218" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#52525B">Streaming JSON</text>
+  <line x1="896" y1="238" x2="1058" y2="238" stroke="#E4E4E7" />
+  <text x="896" y="262" font-family="-apple-system, Inter, sans-serif" font-size="14" font-weight="650" fill="#18181B">@Observable UI</text>
+  <text x="896" y="282" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#52525B">Leaf AudioMeterModel</text>
+  <text x="896" y="300" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#52525B">0 editor redraws</text>
+
+  <!-- Footer pill bar -->
+  <text x="560" y="388" text-anchor="middle" font-family="ui-monospace, SF Mono, monospace" font-size="11.5" fill="#71717A">Swift 6 · 46 Tests · 9,163 Assertions · Thread Sanitizer Clean · 0 Memory Leaks</text>
+</svg>

@@ -1,0 +1,260 @@
+---
+interface Props {
+  title: string;
+  subtitle: string;
+  labelA: string;
+  labelB: string;
+  srcA: string;
+  srcB: string;
+  noteA: string;
+  noteB: string;
+  sync?: boolean;
+}
+
+const { title, subtitle, labelA, labelB, srcA, srcB, noteA, noteB, sync = true } = Astro.props;
+---
+
+<div
+  class="m-ab-player not-content"
+  data-ab-player
+  data-sync={sync ? 'true' : 'false'}
+  data-src-a={srcA}
+  data-src-b={srcB}
+  data-note-a={noteA}
+  data-note-b={noteB}
+>
+  <div class="m-ab-header">
+    <div>
+      <div class="m-ab-title">{title}</div>
+      <div class="m-ab-subtitle">{subtitle}</div>
+    </div>
+    <div class="m-ab-segment">
+      <button type="button" class="m-ab-tab active" data-ab-track="a">{labelA}</button>
+      <button type="button" class="m-ab-tab" data-ab-track="b">{labelB}</button>
+    </div>
+  </div>
+
+  <div class="m-ab-controls">
+    <button type="button" class="m-ab-play" data-ab-play aria-label="Play or pause">▶</button>
+    <div class="m-ab-progress-wrap">
+      <input
+        type="range"
+        class="m-ab-range"
+        data-ab-range
+        min="0"
+        max="100"
+        step="0.1"
+        value="0"
+        aria-label="Playback progress"
+      />
+      <div class="m-ab-meta">
+        <span data-ab-state>{labelA}</span>
+        <span data-ab-time>0:00 / 0:00</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="m-ab-note" data-ab-note>{noteA}</div>
+</div>
+
+<script>
+  function fmtTime(sec: number): string {
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-ab-player]').forEach((root) => {
+    if (root.dataset.abBound === '1') return;
+    root.dataset.abBound = '1';
+
+    const srcA = root.getAttribute('data-src-a') || '';
+    const srcB = root.getAttribute('data-src-b') || '';
+    const noteA = root.getAttribute('data-note-a') || '';
+    const noteB = root.getAttribute('data-note-b') || '';
+    const syncTime = root.getAttribute('data-sync') !== 'false';
+
+    const audio = new Audio(srcA);
+    audio.preload = 'metadata';
+
+    const playBtn = root.querySelector<HTMLButtonElement>('[data-ab-play]')!;
+    const range = root.querySelector<HTMLInputElement>('[data-ab-range]')!;
+    const timeEl = root.querySelector<HTMLElement>('[data-ab-time]')!;
+    const stateEl = root.querySelector<HTMLElement>('[data-ab-state]')!;
+    const noteEl = root.querySelector<HTMLElement>('[data-ab-note]')!;
+    const tabs = root.querySelectorAll<HTMLButtonElement>('[data-ab-track]');
+
+    let active = 'a';
+
+    const updateMeta = () => {
+      const cur = audio.currentTime || 0;
+      const dur = audio.duration || 0;
+      if (dur > 0) range.value = String((cur / dur) * 100);
+      timeEl.textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
+    };
+
+    const setTrack = (next: string) => {
+      if (next === active) return;
+      const wasPlaying = !audio.paused;
+      const prevTime = audio.currentTime || 0;
+      active = next;
+      tabs.forEach((t) => t.classList.toggle('active', t.getAttribute('data-ab-track') === next));
+      noteEl.textContent = next === 'a' ? noteA : noteB;
+      const activeTab = root.querySelector<HTMLElement>(`[data-ab-track="${next}"]`);
+      if (activeTab) stateEl.textContent = activeTab.textContent || '';
+
+      audio.src = next === 'a' ? srcA : srcB;
+      audio.load();
+
+      const onMeta = () => {
+        audio.removeEventListener('loadedmetadata', onMeta);
+        if (syncTime && Number.isFinite(audio.duration) && prevTime < audio.duration) {
+          audio.currentTime = prevTime;
+        } else {
+          audio.currentTime = 0;
+        }
+        updateMeta();
+        if (wasPlaying) audio.play().catch(() => {});
+      };
+      audio.addEventListener('loadedmetadata', onMeta);
+    };
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => setTrack(tab.getAttribute('data-ab-track') || 'a'));
+    });
+
+    (root as any)._abPause = () => audio.pause();
+
+    playBtn.addEventListener('click', () => {
+      if (audio.paused) {
+        document.querySelectorAll<any>('[data-ab-player]').forEach((other) => {
+          if (other !== root && other._abPause) other._abPause();
+        });
+        audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+    });
+
+    range.addEventListener('input', () => {
+      if (audio.duration > 0) {
+        audio.currentTime = (parseFloat(range.value) / 100) * audio.duration;
+        updateMeta();
+      }
+    });
+
+    audio.addEventListener('play', () => { playBtn.textContent = '❚❚'; });
+    audio.addEventListener('pause', () => { playBtn.textContent = '▶'; });
+    audio.addEventListener('ended', () => { playBtn.textContent = '▶'; });
+    audio.addEventListener('timeupdate', updateMeta);
+    audio.addEventListener('loadedmetadata', updateMeta);
+  });
+</script>
+
+<style>
+  .m-ab-player {
+    background: var(--gray-7);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 0.9rem;
+    padding: 1.15rem 1.3rem;
+    margin: 1.35rem 0;
+  }
+
+  .m-ab-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .m-ab-title {
+    font-weight: 650;
+    font-size: 0.96rem;
+    color: var(--foreground);
+  }
+
+  .m-ab-subtitle {
+    font-size: 0.82rem;
+    color: var(--gray-4);
+    margin-top: 0.15rem;
+  }
+
+  .m-ab-segment {
+    display: inline-flex;
+    background: var(--background);
+    border: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    border-radius: 999px;
+    padding: 3px;
+    gap: 3px;
+  }
+
+  .m-ab-tab {
+    border: none;
+    background: transparent;
+    color: var(--gray-4);
+    font-size: 0.79rem;
+    font-weight: 550;
+    padding: 0.3rem 0.85rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .m-ab-tab.active {
+    background: var(--foreground);
+    color: var(--background);
+  }
+
+  .m-ab-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+  }
+
+  .m-ab-play {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    border: none;
+    background: var(--foreground);
+    color: var(--background);
+    font-size: 0.82rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .m-ab-progress-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .m-ab-range {
+    width: 100%;
+    accent-color: var(--m-gold);
+    cursor: pointer;
+  }
+
+  .m-ab-meta {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--sl-font-mono);
+    font-size: 0.75rem;
+    color: var(--gray-4);
+  }
+
+  .m-ab-note {
+    margin-top: 0.75rem;
+    font-size: 0.82rem;
+    color: var(--gray-3);
+    border-top: 1px solid var(--sl-color-hairline-light, var(--gray-6));
+    padding-top: 0.65rem;
+  }
+</style>
