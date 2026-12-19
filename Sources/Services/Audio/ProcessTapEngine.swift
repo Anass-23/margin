@@ -263,6 +263,7 @@ final class ProcessTapEngine: @unchecked Sendable {
         case .specificApp(let pid, let bundleID):
             let matched = CoreAudioHAL.audioProcessObjects(matchingPID: pid, bundleID: bundleID, in: processes)
             tapDesc = CATapDescription(stereoMixdownOfProcesses: matched)
+            #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 let bundles = CoreAudioHAL.relatedBundleIDs(for: bundleID)
                 if !bundles.isEmpty {
@@ -270,6 +271,7 @@ final class ProcessTapEngine: @unchecked Sendable {
                     tapDesc.isProcessRestoreEnabled = true
                 }
             }
+            #endif
             activeMatchedProcessObjects = Set(matched)
         }
 
