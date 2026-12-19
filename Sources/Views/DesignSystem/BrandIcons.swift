@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 
+@MainActor
 private enum BrandAssets {
     static let ollama: NSImage? = loadAndTrim("ollama-logo")
     static let openAIBlack: NSImage? = loadAndTrim("openai-logo-black")
