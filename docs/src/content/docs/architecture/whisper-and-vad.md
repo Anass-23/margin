@@ -59,6 +59,17 @@ Feeding silence into Whisper is the primary trigger for autoregressive hallucina
 - **`< 5 ms` cancellation:** Installs a `ggml_abort_callback` backed by a `Synchronization.Atomic<Bool>` flipped inside `withTaskCancellationHandler`, aborting active GPU decodes almost instantly when the user clicks End.
 - **Unified memory co-residency:** Subscribes to `DispatchSourceMemoryPressure` (`.warning`, `.critical`) and automatically calls `evictIfConstrainedMemory()` on Macs with `<= 20 GB` unified memory right after post-meeting transcription so Ollama can load an 8B–14B synthesis model without swapping.
 
+## Domain vocabulary and `initial_prompt` biasing
+
+General-purpose speech models frequently misspell internal product names, engineering acronyms, and teammate names. `VocabularyPromptBuilder` (`Sources/Models/Vocabulary.swift`) composes a compact, case-insensitively deduplicated `initial_prompt` before every decode by merging four sources in priority order:
+
+1. **Project vocabulary:** Terms configured per project in **Edit Project** (`Projects.json`).
+2. **Personal vocabulary:** Cross-project terms configured in **Settings → Speech** (`globalVocabularyText`).
+3. **Inline note terms:** Short `` `backticked` `` identifiers (2 to 36 characters, up to 3 words, skipping fenced code blocks) extracted automatically from the meeting's notes.
+4. **Meeting title:** Included when non-empty and not a default placeholder.
+
+The composed prompt is capped at **640 characters** (~160 tokens) without splitting mid-term so it stays safely inside Whisper's 224-token prompt window. Both `WhisperTranscriptionService` (post-meeting decode) and `LiveWhisper` (combined with each track's rolling `contextTail` via `combineLivePrompt`) pass this prompt into `WhisperEngine.decode`.
+
 ## Hallucination filtering and acoustic bleed deduplication
 
 `TranscriptQualityFilter` (`Sources/Services/Audio/LiveWhisper.swift`) runs two cleanup stages:

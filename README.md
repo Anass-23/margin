@@ -48,11 +48,11 @@ No bots. No cloud. Just your meetings, transcribed and summarized on your Mac.
 ## Highlights
 
 - **Crash-Safe Dual-Track Local Recording:** Captures your microphone (CoreAudio HAL `AudioDeviceIOProc`) and system or per-app call audio (macOS 15+ CoreAudio Process Tap) into separate synchronized 48 kHz Float32 `.caf` tracks (`Microphone.caf` and `Call.caf`) with live call detection, sleep/wake recovery, and automatic crash repair.
-- **Real-Time & Post-Meeting Whisper:** Live draft transcription via in-process `whisper.cpp` on Metal (`flash_attn`) during recording, followed by a bounded 10-minute chunked high-accuracy pass with SIMD adaptive VAD, cross-track acoustic bleed deduplication, and exact passage timestamps.
-- **Focused Meeting Views & Full-Meeting Playback:** Switch across **Summary**, **Email follow up**, **Action items**, **Notes**, and **Transcript** (`⌘1` to `⌘5`) with built-in (`General`, `Engineering`, `1:1`, `Brainstorm`) and custom AI templates, plus synchronized dual-track playback with waveform scrubbing and variable speed (`0.75x` to `2x`).
-- **Fast Block-Based Note Editor:** Live Markdown styling, responsive toolbar, smart lists, inline editable tables, auto-detected syntax-highlighted code blocks, drag-and-drop images and PDFs with live drop indicators, `⌘V` image paste, Quick Preview, **Copy as Markdown** (excluding raw transcripts), and full **Export as Markdown…**.
+- **Real-Time & Post-Meeting Whisper + Domain Vocabulary:** Live draft transcription via in-process `whisper.cpp` on Metal (`flash_attn`) during recording, followed by a bounded 10-minute chunked high-accuracy pass with SIMD adaptive VAD, cross-track acoustic bleed deduplication, exact passage timestamps, and two-level vocabulary (`Project` + `Personal` + inline `` `backticked` `` note terms) biasing Whisper's `initial_prompt` for acronyms, product names, and people.
+- **Focused Meeting Views & Full-Meeting Playback:** Switch across **Summary**, **Email follow up**, **Action items**, **Notes**, and **Transcript** (`⌘1` to `⌘5`) from a native segmented Liquid Glass toolbar with built-in (`General`, `Engineering`, `1:1`, `Brainstorm`) and custom AI templates, per-project descriptions shared with Ollama, and synchronized dual-track playback with waveform scrubbing and variable speed (`0.75x` to `2x`).
+- **Fast Block-Based Note Editor:** Live Markdown styling, responsive toolbar, smart lists, inline editable tables, auto-detected syntax-highlighted code blocks, drag-and-drop images and PDFs with live drop indicators, `⌘V` image paste, Quick Preview, **Copy as Markdown** (stripping raw transcripts and inline passage timestamps for clean sharing), and full **Export as Markdown…**.
 - **Local Ask Margin + Voice Dictation:** Query any meeting with local Ollama text or vision models, attach images, dictate prompts hands-free with local Whisper, and jump straight to cited audio timestamps.
-- **Hybrid Settings & Hardware-Tier Advisor:** Split-sidebar Settings with a live Bento Overview, 5-tier Apple Silicon model recommendations (`Compact` through `Workstation`), pausable/resumable Whisper and Ollama downloads, local storage breakdown, macOS audio permission health, and Usage Explorer (`⌘⇧U`).
+- **Hybrid Settings & Hardware-Tier Advisor:** Split-sidebar Settings with a live Bento Overview, 5-tier Apple Silicon model recommendations (`Compact` through `Workstation`), non-blocking pausable/resumable Whisper and Ollama downloads, Personal vocabulary, shared CoreAudio microphone picker, local storage breakdown, macOS audio permission health, and Usage Explorer (`⌘⇧U`).
 
 ## Keyboard Shortcuts
 
@@ -101,7 +101,7 @@ make run
 | `make run` | Build Dev `build/Margin.app` and launch it |
 | `make build-prod` | Build optimized Release `build/Margin.app` |
 | `make test` | Run standalone Swift 6 test suite (pass `TSAN=1` for Thread Sanitizer) |
-| `make verify` | Run full release verification gate (build, `minos 15.0`, signing, 48 tests, TSan, leaks) |
+| `make verify` | Run full release verification gate (build, `minos 15.0`, signing, 50 tests, TSan, leaks) |
 | `make bundle` | Package a release `.dmg` (pass `BUNDLE_MODELS=1` for offline installs) |
 | `make reset` | Reset macOS TCC permissions and replay launch intro & setup wizard |
 | `make docs-serve` | Build and preview the Astro Starlight docs locally on port `4321` |

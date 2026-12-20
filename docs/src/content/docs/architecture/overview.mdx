@@ -14,7 +14,7 @@ All persistent data lives locally under `~/Library/Application Support/Margin/`:
 
 <FileTree>
 - Margin/
-  - Projects.json Project list (`id`, `name`, `colorID`, `icon`)
+  - Projects.json Project list (`id`, `name`, `description`, `colorID`, `icon`, `vocabulary`)
   - Templates.json Custom local AI summary templates
   - Models/
     - ggml-large-v3-turbo.bin Downloaded or imported whisper.cpp GGML weights
@@ -48,7 +48,7 @@ Auto-generated directly from `Sources/**/*.swift` during `make docs`. Filter by 
 | :--- | :--- |
 | `Sources/App/MarginApp.swift` | `@main` entry point, `NSApplicationDelegateAdaptor` `⌘Q` graceful recording flush, `Window` + `MenuBarExtra`, global shortcuts (`⌘N`, `⌘K`, `⌘⇧R`, `⌘1–⌘5`, `⌘J`, `⌘⇧U`). |
 | `Sources/Bridging/WhisperBridge.h` | Minimal C bridging header importing `<whisper.h>` and `<ggml-backend.h>`. |
-| `Sources/Models/*.swift` | Value-type persistence schemas (`MeetingDetails`, `Passage`, `MeetingReport`, `ChatTurn`), hardware profiler (`HardwareSpecs`), 5-tier model recommendation engine (`ModelCatalog`), preferences, and typed domain errors (`AppErrors.swift`). |
+| `Sources/Models/*.swift` | Value-type persistence schemas (`Project`, `MeetingDetails`, `Passage`, `MeetingReport`, `ChatTurn`), `VocabularyPromptBuilder` (`Vocabulary.swift`), hardware profiler (`HardwareSpecs`), 5-tier model recommendation engine (`ModelCatalog`), preferences, and typed domain errors (`AppErrors.swift`). |
 | `Sources/Services/Audio/AudioRingBuffer.swift` | `@convention(c)` `cAudioIOProc`, `IOFormatConfig`, and 128-byte padded wait-free SPSC ring buffer mixing 16/24/32-bit Int and 32/64-bit Float to mono `Float32`. |
 | `Sources/Services/Audio/AudioTrackWriter.swift` | Raw POSIX `.caf` writer, zero-steady-state-alloc single-pass `AVAudioConverter` resamplers, 60 s `LiveAudioFeed`, disk-space guard, and `RecordingJournal` repair. |
 | `Sources/Services/Audio/Recorder.swift` | Dual-track coordinator owning `controlQueue` and `writerQueue`, 15 ms drain timer, sleep/wake auto-resume, `MicHealthMonitor`, and 16 Hz `AudioTelemetry`. |
@@ -60,10 +60,10 @@ Auto-generated directly from `Sources/**/*.swift` during `make docs`. Filter by 
 | `Sources/Services/Audio/LiveWhisper.swift` | Streaming live draft `actor`, SIMD `SpeechActivityDetector`, `TranscriptQualityFilter`, and $O(1)$ `IncrementalTranscriptWindow`. |
 | `Sources/Services/AI/OllamaClient.swift` | Unified `Codable` HTTP and NDJSON streaming client (`URLSession.bytes.lines`) and value-type `JSONSchema`. |
 | `Sources/Services/AI/MeetingAIService.swift` | Structured brief synthesis, follow-up email drafting, grounded multimodal Ask Margin with live partial JSON `"answer"` streaming, and project naming (`num_ctx = 8192`). |
-| `Sources/Services/Editor/NoteExporter.swift` | `@MainActor` Markdown exporter supporting full file export (with transcript) and clean clipboard copy (`includeTranscript: false`). |
+| `Sources/Services/Editor/NoteExporter.swift` | `@MainActor` Markdown exporter supporting full file export (with transcript) and clean clipboard copy (excluding raw transcripts and inline passage timestamps). |
 | `Sources/Services/System/UsageMetricsService.swift` | Local library scanner computing meetings, recorded minutes, and estimated token throughput for Usage Explorer. |
 | `Sources/ViewModels/*.swift` | `@Observable` `NoteStore`, `RecordingSession`, leaf `AudioMeterModel`, `AudioPlayerController`, `ComposerDictationController`, `RuntimeViewModel` (telemetry + resumable downloads), and `NoteEditorController`. |
-| `Sources/Views/Settings/*.swift` | Split-sidebar Settings (`SettingsView`, `SettingsShared`) with Bento Overview, Audio & Privacy TCC health, Speech & Intelligence advisors, local storage breakdown, and About. |
+| `Sources/Views/Settings/*.swift` | Split-sidebar Settings (`SettingsView`, `SettingsShared`) with Bento Overview, Audio & Privacy TCC health and shared CoreAudio `MicrophoneDeviceList`, Speech & Personal vocabulary, Intelligence advisors, local storage breakdown, and About. |
 | `Sources/Views/Animations/IntroAnimations.swift` | 120 Hz `Canvas` flowing radial wave micro-pill launch intro (`FullWindowIntroOverlay`, off-by-default repeat toggle), vector `MarginMarkView`, and shared `MarginBetaPill`. |
 
 ## SwiftUI `@Observable` state architecture

@@ -7,7 +7,7 @@ hero:
   title: '<span class="m-hero-lockup"><img src="/margin/brand/margin-lockup.svg" alt="Margin" class="m-lockup-light" /><img src="/margin/brand/margin-lockup-white.svg" alt="Margin" class="m-lockup-dark" /></span><span class="m-hero-subhead">Technical Documentation</span>'
   tagline: Local macOS meeting notebook built directly on CoreAudio HAL, Process Tap, Metal whisper.cpp, and streaming Ollama with zero external Swift packages.
   announcement:
-    text: Swift 6 · macOS 15+ · 48 Tests & TSan Clean
+    text: Swift 6 · macOS 15+ · 50 Tests & TSan Clean
     link: /margin/development/testing-and-tsan/
   image:
     light: ../../assets/hero-pipeline-light.svg
@@ -45,7 +45,7 @@ import { ContainerSection } from 'lucode-starlight/components';
     <div class="m-stat-lbl">Metal Log-Mel Whisper</div>
   </div>
   <div class="m-stat">
-    <div class="m-stat-val">9,190+</div>
+    <div class="m-stat-val">9,220+</div>
     <div class="m-stat-lbl">TSan-verified assertions</div>
   </div>
 </div>
@@ -106,7 +106,7 @@ import { ContainerSection } from 'lucode-starlight/components';
 
 ```sh
 make run         # Compile & launch dev build/Margin.app
-make verify      # Build + minos 15.0 + codesign + 48 tests + TSan + leaks
+make verify      # Build + minos 15.0 + codesign + 50 tests + TSan + leaks
 make docs-serve  # Build and preview these docs locally
 ```
 
