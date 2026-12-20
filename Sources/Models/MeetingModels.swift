@@ -3,24 +3,44 @@ import Foundation
 struct Project: Codable, Identifiable, Equatable, Sendable {
     let id: UUID
     let name: String
+    var projectDescription: String
     var colorID: String?
     var icon: String?
+    var vocabulary: [String]
 
-    init(id: UUID, name: String, colorID: String? = nil, icon: String? = nil) {
+    init(
+        id: UUID,
+        name: String,
+        projectDescription: String = "",
+        colorID: String? = nil,
+        icon: String? = nil,
+        vocabulary: [String] = []
+    ) {
         self.id = id
         self.name = name
+        self.projectDescription = projectDescription
         self.colorID = colorID
         self.icon = icon
+        self.vocabulary = vocabulary
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, colorID, icon }
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case projectDescription = "description"
+        case colorID
+        case icon
+        case vocabulary
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
+        projectDescription = try c.decodeIfPresent(String.self, forKey: .projectDescription) ?? ""
         colorID = try c.decodeIfPresent(String.self, forKey: .colorID)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? []
     }
 }
 
