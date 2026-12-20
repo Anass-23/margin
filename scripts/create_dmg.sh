@@ -70,55 +70,6 @@ cg.drawLinearGradient(
     options: []
 )
 
-// Subtle radial wave micro-pills around the outer perimeter (matching Margin's launch intro)
-let pillPalette: [NSColor] = [
-    NSColor(calibratedRed: 0.43, green: 0.42, blue: 0.91, alpha: 1),
-    NSColor(calibratedRed: 0.05, green: 0.52, blue: 0.95, alpha: 1),
-    NSColor(calibratedRed: 0.81, green: 0.31, blue: 0.59, alpha: 1),
-    NSColor(calibratedRed: 0.86, green: 0.33, blue: 0.31, alpha: 1),
-    NSColor(calibratedRed: 0.83, green: 0.49, blue: 0.02, alpha: 1),
-    NSColor(calibratedRed: 0.60, green: 0.35, blue: 0.88, alpha: 1),
-    NSColor(calibratedRed: 0.10, green: 0.73, blue: 0.36, alpha: 1),
-]
-let center = CGPoint(x: logicalW * 0.5, y: logicalH * 0.5)
-for ring in 0..<4 {
-    let count = 20 + ring * 10
-    let rx: CGFloat = 242 + CGFloat(ring) * 44
-    let ry: CGFloat = 150 + CGFloat(ring) * 28
-    for i in 0..<count {
-        // Deterministic pseudo-random per particle for natural length, size & angle variation
-        let seed = Double(ring * 97 + i * 31 + 13)
-        let h1 = abs(sin(seed * 12.9898) * 43758.5453).truncatingRemainder(dividingBy: 1.0)
-        let h2 = abs(sin(seed * 78.233) * 24634.6345).truncatingRemainder(dividingBy: 1.0)
-        let h3 = abs(sin(seed * 45.164) * 19191.1919).truncatingRemainder(dividingBy: 1.0)
-
-        let theta = (CGFloat(i) / CGFloat(count)) * .pi * 2 + CGFloat(ring) * 0.31 + CGFloat(h1 - 0.5) * 0.14
-        let wave = sin(theta * 3.0 + CGFloat(ring) * 1.4)
-        let radialJitter = CGFloat(h2 - 0.5) * 22.0
-        let x = center.x + cos(theta) * (rx + wave * 14 + radialJitter)
-        let y = center.y + sin(theta) * (ry + wave * 10 + radialJitter * 0.7)
-        // Keep header, center cards, and bottom caption crisp and uncluttered
-        if x > 80 && x < logicalW - 80 && y > 82 && y < logicalH - 96 { continue }
-        if x > 185 && x < logicalW - 185 && y > logicalH - 108 { continue }
-        if x > 170 && x < logicalW - 170 && y < 78 { continue }
-
-        let sizeScale = CGFloat(0.45 + pow(h3, 1.4) * 1.35)
-        let len: CGFloat = (5.0 + (wave + 1.0) * 4.5) * sizeScale
-        let thick: CGFloat = 2.0 + CGFloat(h1) * 1.4
-        let alpha: CGFloat = 0.14 + CGFloat(h2) * 0.32
-        let color = pillPalette[(i + ring * 3) % pillPalette.count]
-        cg.saveGState()
-        cg.translateBy(x: x, y: y)
-        cg.rotate(by: theta + CGFloat(h3 - 0.5) * 0.25)
-        let rect = CGRect(x: -len / 2, y: -thick / 2, width: len, height: thick)
-        let pillPath = CGPath(roundedRect: rect, cornerWidth: thick / 2, cornerHeight: thick / 2, transform: nil)
-        cg.setFillColor(color.withAlphaComponent(alpha).cgColor)
-        cg.addPath(pillPath)
-        cg.fillPath()
-        cg.restoreGState()
-    }
-}
-
 // Top header: Margin brand lockup (mark + wordmark) + version subtitle
 if let lockup = NSImage(contentsOfFile: lockupPath), lockup.size.height > 0 {
     let targetH: CGFloat = 38
