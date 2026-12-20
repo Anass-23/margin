@@ -17,6 +17,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      docs: ${{ steps.filter.outputs.docs }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              per_page: 100
+            });
+            const names = files.map((f) => f.filename);
+
+            const codePatterns = [
+              /^Sources\//,
+              /^Tests\//,
+              /^Assets\//,
+              /^build\.sh$/,
+              /^Makefile$/,
+              /^Info\.plist$/,
+              /^Margin\.entitlements$/,
+              /^PrivacyInfo\.xcprivacy$/,
+              /^scripts\/run_tests\.sh$/,
+              /^scripts\/verify_audio\.sh$/,
+              /^\.github\/workflows\/pr-check\.yml$/
+            ];
+
+            const docsPatterns = [
+              /^docs\//,
+              /^notebooks\//,
+              /^Sources\//,
+              /^scripts\/build_docs\.sh$/,
+              /^scripts\/prepare_docs_assets\.py$/,
+              /^\.github\/workflows\/pr-check\.yml$/
+            ];
+
+            const codeChanged = names.some((n) => codePatterns.some((re) => re.test(n)));
+            const docsChanged = names.some((n) => docsPatterns.some((re) => re.test(n)));
+
+            core.info(`Changed files (${names.length}): ${names.join(", ")}`);
+            core.info(`code=${codeChanged}, docs=${docsChanged}`);
+            core.setOutput("code", codeChanged ? "true" : "false");
+            core.setOutput("docs", docsChanged ? "true" : "false");
+
   pr-metadata:
     name: PR Template & Title
     runs-on: ubuntu-latest
@@ -61,6 +112,8 @@ jobs:
 
   build-and-test:
     name: Build & Test (macOS 15)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -80,6 +133,8 @@ jobs:
 
   docs-check:
     name: Docs Build Check
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

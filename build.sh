@@ -370,10 +370,10 @@ fi
 if [ -n "$sign_id" ] && [ "$sign_id" != "-" ]; then
     for dylib in "$frameworks_dir"/*; do
         if [ -f "$dylib" ] && [ ! -L "$dylib" ]; then
-            codesign --force --options runtime --sign "$sign_id" "$dylib"
+            codesign --force --timestamp --options runtime --sign "$sign_id" "$dylib"
         fi
     done
-    codesign --force --options runtime --entitlements Margin.entitlements --sign "$sign_id" "$app"
+    codesign --force --timestamp --options runtime --entitlements Margin.entitlements --sign "$sign_id" "$app"
     echo "Built $app [$config] and signed with '$sign_id' (Hardened Runtime)."
 else
     for dylib in "$frameworks_dir"/*; do
