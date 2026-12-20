@@ -117,6 +117,98 @@ struct MicHealthMonitor: Sendable {
     }
 }
 
+/// Lightweight off-RT-thread guard that detects silent Bluetooth HFP / HAL sample-rate shifts
+/// (for example, macOS delivering 16,000 frames/sec while `kAudioDevicePropertyNominalSampleRate`
+/// still reports 44,100 Hz) so captured audio never speeds up or stutters.
+struct SampleRateSanityGuard: Sendable {
+    static let standardRates: [Double] = [8_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 88_200, 96_000]
+    static let windowDurationSeconds: Double = 0.75
+    static let maxAllowedRelativeDrift: Double = 0.15
+    static let requiredConsecutiveMismatches: Int = 2
+
+    private var windowStartUptime: Double = 0
+    private var lastUptime: Double = 0
+    private var windowFrames: Int = 0
+    private var consecutiveMismatches: Int = 0
+    private var lastCandidateRate: Double = 0
+
+    mutating func reset() {
+        windowStartUptime = 0
+        lastUptime = 0
+        windowFrames = 0
+        consecutiveMismatches = 0
+        lastCandidateRate = 0
+    }
+
+    /// Observes a drained batch of `frameCount` frames ending at `uptime` when the nominal rate is `nominalRate`.
+    /// Returns a corrected standard sample rate only after two consecutive consistent windows diverge >15%.
+    mutating func observe(frameCount: Int, uptime: Double, nominalRate: Double) -> Double? {
+        guard frameCount > 0, uptime > 0, nominalRate >= 4_000 else { return nil }
+
+        // If callbacks paused (e.g., sleep or route rebuild), start a fresh measurement window.
+        if windowStartUptime == 0 || uptime <= lastUptime || (uptime - lastUptime) > 0.35 {
+            windowStartUptime = uptime
+            lastUptime = uptime
+            windowFrames = 0
+            consecutiveMismatches = 0
+            lastCandidateRate = 0
+            return nil
+        }
+
+        windowFrames += frameCount
+        lastUptime = uptime
+
+        let elapsed = uptime - windowStartUptime
+        guard elapsed >= Self.windowDurationSeconds else { return nil }
+
+        let measuredFPS = Double(windowFrames) / elapsed
+        windowStartUptime = uptime
+        windowFrames = 0
+
+        let relDiff = abs(measuredFPS - nominalRate) / nominalRate
+        guard relDiff > Self.maxAllowedRelativeDrift else {
+            consecutiveMismatches = 0
+            lastCandidateRate = 0
+            return nil
+        }
+
+        guard let snapped = Self.nearestStandardRate(to: measuredFPS),
+              abs(snapped - nominalRate) >= 1.0 else {
+            consecutiveMismatches = 0
+            lastCandidateRate = 0
+            return nil
+        }
+
+        if abs(snapped - lastCandidateRate) < 1.0 {
+            consecutiveMismatches += 1
+        } else {
+            lastCandidateRate = snapped
+            consecutiveMismatches = 1
+        }
+
+        if consecutiveMismatches >= Self.requiredConsecutiveMismatches {
+            consecutiveMismatches = 0
+            lastCandidateRate = 0
+            return snapped
+        }
+        return nil
+    }
+
+    static func nearestStandardRate(to measured: Double) -> Double? {
+        var bestRate: Double?
+        var bestRel = Double.greatestFiniteMagnitude
+        for rate in standardRates {
+            let rel = abs(measured - rate) / rate
+            if rel < bestRel {
+                bestRel = rel
+                bestRate = rate
+            }
+        }
+        guard let bestRate, bestRel <= 0.08 else { return nil }
+        return bestRate
+    }
+}
+
 /// High-performance, crash-safe, sleep-resilient dual-track macOS meeting recorder.
 ///
 /// Safety (@unchecked Sendable): Engine & sleep/wake lifecycle (`micEngine`, `tapEngine`, `wakeResumeWorkItem`)
@@ -155,6 +247,7 @@ final class Recorder: @unchecked Sendable {
     private var recordingStartUptime: Double = 0
     private var micSampleRate: Double = 48000
     private var callSampleRate: Double = 48000
+    private var callRateGuard = SampleRateSanityGuard()
     private var drainScratch = [Float](repeating: 0, count: 8192)
     private var lastMicRMS: Float = 0
     private var lastCallRMS: Float = 0
@@ -278,6 +371,7 @@ final class Recorder: @unchecked Sendable {
                 self.lastTelemetryEmitUptime = 0
                 self.lastMuteAuthCheckUptime = 0
                 self.lastLoggedMicHealth = .healthy
+                self.callRateGuard.reset()
                 self.micHealthMonitor.start(at: startUptime)
                 self.refreshMuteAndPermissionState(now: startUptime, force: true)
 
@@ -357,7 +451,10 @@ final class Recorder: @unchecked Sendable {
                 },
                 onSampleRateChanged: { [weak self] rate in
                     guard let self else { return }
-                    self.writerQueue.sync { self.callSampleRate = rate }
+                    self.writerQueue.sync {
+                        self.callSampleRate = rate
+                        self.callRateGuard.reset()
+                    }
                 },
                 onHealthChanged: { [weak self] health in
                     guard let self else { return }
@@ -690,6 +787,16 @@ final class Recorder: @unchecked Sendable {
         var remainingInSnapshot = callRing.availableToRead
         guard remainingInSnapshot > 0 else { return }
         let snapshotEndUptime = callRing.lastCallbackUptime
+        if let correctedRate = callRateGuard.observe(
+            frameCount: remainingInSnapshot,
+            uptime: snapshotEndUptime,
+            nominalRate: callSampleRate
+        ) {
+            AppLog.audio.warning(
+                "Call track delivery rate mismatch detected (nominal \(Int(self.callSampleRate), privacy: .public) Hz, measured ~\(Int(correctedRate), privacy: .public) Hz); snapping writer rate"
+            )
+            callSampleRate = correctedRate
+        }
         let sr = callSampleRate
         var latestRMS: Float = 0
         var gotFrames = false

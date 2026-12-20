@@ -163,7 +163,8 @@ final class RecordingSession {
                 try await session.startSystemAudio(microphone: device)
             case .appAndMic:
                 capturesCallTrack = true
-                if apps.isEmpty {
+                let cachedTarget = apps.first { $0.pid == selection }
+                if apps.isEmpty || cachedTarget == nil || NSRunningApplication(processIdentifier: cachedTarget!.pid) == nil {
                     await loadApps()
                 }
                 let targetApp = apps.first { $0.pid == selection }

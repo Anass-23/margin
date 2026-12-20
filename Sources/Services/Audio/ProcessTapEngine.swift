@@ -52,6 +52,7 @@ final class ProcessTapEngine: @unchecked Sendable {
     private var isRunning = false
     private var isSuspendedForSleep = false
     private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var activeTapUUID: UUID?
     private var aggregateDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var clockedOutputDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
@@ -200,6 +201,7 @@ final class ProcessTapEngine: @unchecked Sendable {
             throw AudioCaptureError.systemAudioPermissionRequired(status: tapStatus)
         }
         self.tapID = createdTapID
+        self.activeTapUUID = tapDesc.uuid
 
         // Authoritative tap UID (query CoreAudio directly, fallback to tapDesc.uuid)
         let tapUID = CoreAudioHAL.getString(createdTapID, selector: kAudioTapPropertyUID)
@@ -244,11 +246,13 @@ final class ProcessTapEngine: @unchecked Sendable {
             throw AudioCaptureError.deviceStartFailed(deviceName: "Margin Audio Tap", status: startStatus)
         }
 
-        AppLog.audio.info("Process tap IOProc active at \(Int(ioConfig.sampleRate), privacy: .public) Hz (\(ioConfig.bitsPerChannel, privacy: .public)-bit)")
+        AppLog.audio.info(
+            "Process tap IOProc active at \(Int(ioConfig.sampleRate), privacy: .public) Hz (\(ioConfig.bitsPerChannel, privacy: .public)-bit, startBuf=\(ioConfig.startBufferIndex, privacy: .public), tapRate=\(Int(tapASBD?.mSampleRate ?? 0), privacy: .public))"
+        )
         installPropertyListeners()
     }
 
-    private func makeTapDescription() -> CATapDescription {
+    private func makeTapDescription(preservingUUID existingUUID: UUID? = nil) -> CATapDescription {
         let myPID = getpid()
         let myBundleID = Bundle.main.bundleIdentifier ?? "local.margin.notebook"
         let processes = CoreAudioHAL.allAudioProcesses()
@@ -275,6 +279,9 @@ final class ProcessTapEngine: @unchecked Sendable {
             activeMatchedProcessObjects = Set(matched)
         }
 
+        if let existingUUID {
+            tapDesc.uuid = existingUUID
+        }
         tapDesc.name = "Margin Call Tap"
         tapDesc.isPrivate = true
         tapDesc.muteBehavior = .unmuted
@@ -289,11 +296,13 @@ final class ProcessTapEngine: @unchecked Sendable {
         ]
 
         if let outputUID, !outputUID.isEmpty {
+            // Follow Apple's official CoreAudio Process Tap aggregate layout:
+            // anchor the clock with MainSubDevice + SubDeviceList (without setting ClockDeviceKey,
+            // which is reserved for AudioClockDevice objects) and attach the tap with drift compensation.
             let clockedDesc: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "Margin Audio Tap",
                 kAudioAggregateDeviceUIDKey: aggUID,
                 kAudioAggregateDeviceMainSubDeviceKey: outputUID,
-                kAudioAggregateDeviceClockDeviceKey: outputUID,
                 kAudioAggregateDeviceIsPrivateKey: NSNumber(value: 1),
                 kAudioAggregateDeviceIsStackedKey: NSNumber(value: 0),
                 kAudioAggregateDeviceTapAutoStartKey: NSNumber(value: 0),
@@ -411,6 +420,7 @@ final class ProcessTapEngine: @unchecked Sendable {
             AudioHardwareDestroyProcessTap(tapID)
             tapID = AudioObjectID(kAudioObjectUnknown)
         }
+        activeTapUUID = nil
         clockedOutputDeviceID = AudioObjectID(kAudioObjectUnknown)
     }
 
@@ -469,7 +479,17 @@ final class ProcessTapEngine: @unchecked Sendable {
             }
         }
 
-        // 3. Aggregate device sample rate or stream format changed underneath us
+        // 3. Aggregate device or tap format / sample rate changed underneath us
+        if tapID != AudioObjectID(kAudioObjectUnknown) {
+            if let s = AudioPropertySubscription(
+                objectID: tapID,
+                selector: kAudioTapPropertyFormat,
+                queue: controlQueue,
+                handler: scheduleRouteRebuild
+            ) {
+                subscriptions.append(s)
+            }
+        }
         if aggregateDeviceID != AudioObjectID(kAudioObjectUnknown) {
             if let s = AudioPropertySubscription(
                 objectID: aggregateDeviceID,
@@ -513,11 +533,15 @@ final class ProcessTapEngine: @unchecked Sendable {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isRunning, !self.isSuspendedForSleep else { return }
             let matched = Set(CoreAudioHAL.audioProcessObjects(matchingPID: pid, bundleID: bundleID))
-            guard matched != self.activeMatchedProcessObjects, !matched.isEmpty else { return }
+            let hasNewProcess = !matched.isSubset(of: self.activeMatchedProcessObjects)
+            let needsInitialTap = (self.tapID == AudioObjectID(kAudioObjectUnknown))
+            guard !matched.isEmpty, (hasNewProcess || needsInitialTap) else { return }
             self.activeMatchedProcessObjects = matched
 
             if self.tapID != AudioObjectID(kAudioObjectUnknown) {
-                let updated = self.makeTapDescription()
+                // CRITICAL: preserve the existing tap UUID when updating kAudioTapPropertyDescription
+                // so the Aggregate Device's kAudioAggregateDeviceTapListKey binding never breaks.
+                let updated = self.makeTapDescription(preservingUUID: self.activeTapUUID)
                 var descRef: Unmanaged<CATapDescription>? = Unmanaged.passUnretained(updated)
                 var addr = CoreAudioHAL.address(kAudioTapPropertyDescription)
                 let size = UInt32(MemoryLayout<Unmanaged<CATapDescription>?>.size)

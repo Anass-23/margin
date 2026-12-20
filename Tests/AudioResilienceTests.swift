@@ -212,6 +212,38 @@ enum AudioResilienceTests {
                 expectEqual(telemetryCalls.load(ordering: .relaxed), 5_000)
                 expectEqual(snapshotCalls.load(ordering: .relaxed), 5_000)
             }
+
+            suite.test("SampleRateSanityGuard ignores normal jitter and catches silent Bluetooth 44.1kHz -> 16kHz HFP rate shift") {
+                var guardState = SampleRateSanityGuard()
+                var t: Double = 100.0
+
+                // 1. Steady 44.1 kHz callbacks (every 15 ms = ~661.5 frames) must never trigger a correction
+                for i in 0..<200 {
+                    t += 0.015
+                    let frames = (i % 2 == 0) ? 661 : 662
+                    let corrected = guardState.observe(frameCount: frames, uptime: t, nominalRate: 44_100)
+                    expect(corrected == nil, "Normal 44.1 kHz stream must not trigger rate correction")
+                }
+
+                // 2. Simulate silent Bluetooth HFP drop: IOProc now delivers 16,000 fps (240 frames / 15 ms)
+                // while nominalRate is still stuck at 44,100 Hz. Guard must snap cleanly to 16,000 Hz.
+                var snappedRate: Double?
+                for _ in 0..<140 {
+                    t += 0.015
+                    if let corrected = guardState.observe(frameCount: 240, uptime: t, nominalRate: 44_100) {
+                        snappedRate = corrected
+                        break
+                    }
+                }
+                expectEqual(snappedRate, 16_000.0, "Silent 44.1 kHz -> 16 kHz Bluetooth HFP shift must snap to 16,000 Hz")
+
+                // 3. Once nominalRate is updated to 16,000 Hz, steady 16 kHz callbacks stay completely quiet
+                for _ in 0..<140 {
+                    t += 0.015
+                    let corrected = guardState.observe(frameCount: 240, uptime: t, nominalRate: 16_000)
+                    expect(corrected == nil, "Steady 16 kHz stream at 16 kHz nominal rate must not trigger correction")
+                }
+            }
         }
     }
 }
