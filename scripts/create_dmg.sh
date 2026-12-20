@@ -156,38 +156,70 @@ mkdir -p build/module-cache
 swift $sdk_flags -target arm64-apple-macos15.0 -module-cache-path build/module-cache "$BG_SCRIPT" "$STAGING/.background/background.png" "$VERSION"
 rm -f "$BG_SCRIPT"
 
-echo "==> 3/5 Staging ${APP_NAME}.app and Applications shortcut..."
-cp -R "$APP_PATH" "$STAGING/${APP_NAME}.app"
-ln -s /Applications "$STAGING/Applications"
-if [ -f "$APP_PATH/Contents/Resources/AppIcon.icns" ]; then
-    cp "$APP_PATH/Contents/Resources/AppIcon.icns" "$STAGING/.VolumeIcon.icns"
-fi
+if command -v dmgbuild >/dev/null 2>&1; then
+    echo "==> 3/5 Styling and compressing installer DMG via dmgbuild (headless-safe)..."
+    DMG_SETTINGS="build/dmg_settings.py"
+    cat <<PY > "$DMG_SETTINGS"
+import os
 
-# Calculate generous writable size (app size + 25% + 120 MB headroom for HFS+ catalog)
-size_kb=$(du -sk "$STAGING" | awk '{print $1}')
-size_mb=$(( (size_kb / 1024) + (size_kb / 4096) + 120 ))
+format = "UDZO"
+compression_level = 9
+files = [os.path.abspath("${APP_PATH}")]
+symlinks = {"Applications": "/Applications"}
+icon_path = os.path.abspath("${APP_PATH}/Contents/Resources/AppIcon.icns")
+if os.path.exists(icon_path):
+    icon = icon_path
+background = os.path.abspath("${STAGING}/.background/background.png")
+window_rect = ((220, 140), (660, 420))
+default_view = "icon-view"
+show_status_bar = False
+show_tab_view = False
+show_toolbar = False
+show_pathbar = False
+show_sidebar = False
+icon_size = 104
+text_size = 13
+icon_locations = {
+    "${APP_NAME}.app": (175, 215),
+    "Applications": (485, 215),
+}
+PY
+    rm -f "$DMG_FINAL"
+    dmgbuild -s "$DMG_SETTINGS" "$VOL_NAME" "$DMG_FINAL"
+    rm -rf "$STAGING" "$DMG_SETTINGS"
+else
+    echo "==> 3/5 Staging ${APP_NAME}.app and Applications shortcut..."
+    cp -R "$APP_PATH" "$STAGING/${APP_NAME}.app"
+    ln -s /Applications "$STAGING/Applications"
+    if [ -f "$APP_PATH/Contents/Resources/AppIcon.icns" ]; then
+        cp "$APP_PATH/Contents/Resources/AppIcon.icns" "$STAGING/.VolumeIcon.icns"
+    fi
 
-echo "==> 4/5 Creating and styling Finder installer window (${size_mb} MB temp DMG)..."
-hdiutil create -srcfolder "$STAGING" -volname "$VOL_NAME" -fs HFS+ \
-    -fsargs "-c c=64,a=16,e=16" -format UDRW -size "${size_mb}m" "$DMG_TEMP" >/dev/null
+    # Calculate generous writable size (app size + 25% + 120 MB headroom for HFS+ catalog)
+    size_kb=$(du -sk "$STAGING" | awk '{print $1}')
+    size_mb=$(( (size_kb / 1024) + (size_kb / 4096) + 120 ))
 
-# Detach any stale volume from an interrupted previous run before mounting
-if [ -d "/Volumes/${VOL_NAME}" ]; then
-    hdiutil detach "/Volumes/${VOL_NAME}" -force >/dev/null 2>&1 || true
-fi
+    echo "==> 4/5 Creating and styling Finder installer window (${size_mb} MB temp DMG)..."
+    hdiutil create -srcfolder "$STAGING" -volname "$VOL_NAME" -fs HFS+ \
+        -fsargs "-c c=64,a=16,e=16" -format UDRW -size "${size_mb}m" "$DMG_TEMP" >/dev/null
 
-# Attach and style via Finder AppleScript
-device=$(hdiutil attach -readwrite -noverify -noautoopen "$DMG_TEMP" | awk '/Apple_HFS/ {print $1; exit}')
-mount_point="/Volumes/${VOL_NAME}"
-sleep 1
+    # Detach any stale volume from an interrupted previous run before mounting
+    if [ -d "/Volumes/${VOL_NAME}" ]; then
+        hdiutil detach "/Volumes/${VOL_NAME}" -force >/dev/null 2>&1 || true
+    fi
 
-# Enable custom volume icon if SetFile is available
-if command -v SetFile >/dev/null 2>&1 && [ -f "${mount_point}/.VolumeIcon.icns" ]; then
-    SetFile -a C "$mount_point" 2>/dev/null || true
-fi
+    # Attach and style via Finder AppleScript
+    device=$(hdiutil attach -readwrite -noverify -noautoopen "$DMG_TEMP" | awk '/Apple_HFS/ {print $1; exit}')
+    mount_point="/Volumes/${VOL_NAME}"
+    sleep 1
 
-if [ "${CI:-}" != "true" ]; then
-osascript <<APPLESCRIPT || echo "Note: Finder layout styling skipped."
+    # Enable custom volume icon if SetFile is available
+    if command -v SetFile >/dev/null 2>&1 && [ -f "${mount_point}/.VolumeIcon.icns" ]; then
+        SetFile -a C "$mount_point" 2>/dev/null || true
+    fi
+
+    if [ "${CI:-}" != "true" ]; then
+    osascript <<APPLESCRIPT || echo "Note: Finder layout styling skipped."
 tell application "Finder"
     tell disk "${VOL_NAME}"
         open
@@ -210,16 +242,17 @@ tell application "Finder"
     end tell
 end tell
 APPLESCRIPT
-else
-    echo "Headless CI detected: skipping Finder AppleScript layout."
+    else
+        echo "Headless CI detected: skipping Finder AppleScript layout."
+    fi
+
+    sync
+    hdiutil detach "$device" >/dev/null
+
+    echo "==> 5/5 Compressing final installer DMG..."
+    hdiutil convert "$DMG_TEMP" -format UDZO -imagekey zlib-level=9 -o "$DMG_FINAL" >/dev/null
+    rm -rf "$STAGING" "$DMG_TEMP"
 fi
-
-sync
-hdiutil detach "$device" >/dev/null
-
-echo "==> 5/5 Compressing final installer DMG..."
-hdiutil convert "$DMG_TEMP" -format UDZO -imagekey zlib-level=9 -o "$DMG_FINAL" >/dev/null
-rm -rf "$STAGING" "$DMG_TEMP"
 
 echo "Created installer DMG: ${DMG_FINAL}"
 ls -lh "$DMG_FINAL"

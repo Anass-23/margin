@@ -41,11 +41,15 @@ jobs:
         with:
           ref: ${{ steps.meta.outputs.tag }}
 
-      - name: Install whisper-cpp
+      - name: Install whisper-cpp and dmgbuild
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install whisper-cpp
+        run: |
+          brew install whisper-cpp
+          python3 -m venv "$RUNNER_TEMP/dmg-venv"
+          "$RUNNER_TEMP/dmg-venv/bin/pip" install --no-cache-dir dmgbuild
+          echo "$RUNNER_TEMP/dmg-venv/bin" >> "$GITHUB_PATH"
 
       - name: Import Developer ID certificate
         env:
