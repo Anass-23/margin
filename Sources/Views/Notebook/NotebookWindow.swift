@@ -29,6 +29,9 @@ struct NotebookWindow: View {
     @State var showModelMenu = false
     @State var showTemplateMenu = false
     @State var transcriptSearch = ""
+    @State var transcriptSpeakerFilter: TranscriptSpeakerFilter = .all
+    @State var showLiveCaptions = true
+    @State var copiedTranscriptFeedback = false
     @State var actionFilter: ActionItemFilter = .all
     @State var newActionTask = ""
     @State var newActionOwner = ""
@@ -634,7 +637,11 @@ struct NotebookWindow: View {
                         }
 
                         if store.isViewingActiveRecording {
-                            recordingBody
+                            if store.viewMode == .transcript {
+                                transcriptBody
+                            } else {
+                                noteBody
+                            }
                         } else {
                             switch store.viewMode {
                             case .summary:
@@ -681,6 +688,11 @@ struct NotebookWindow: View {
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
                     .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
+                }
+
+                if store.isViewingActiveRecording && store.viewMode != .transcript {
+                    liveCaptionsOverlay
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 floatingDock
@@ -782,70 +794,107 @@ struct NotebookWindow: View {
         .animation(.easeOut(duration: 0.2), value: progress.detectedLanguage)
     }
 
-    // MARK: - Document Bodies
+    // MARK: - Floating Live Captions Bar
 
-    var recordingBody: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            noteEditor
+    @ViewBuilder
+    private var liveCaptionsOverlay: some View {
+        if showLiveCaptions {
+            let latest = store.passages.last
+            let isMic = (latest?.source ?? "Microphone") == "Microphone"
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 7) {
-                    Circle().fill(Theme.live).frame(width: 7, height: 7)
-                    Text("Live transcript")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                    Spacer()
-                    if !store.recording.liveStatus.isEmpty {
-                        Text(store.recording.liveStatus)
-                            .font(.system(size: 12))
+            HStack(alignment: .center, spacing: 10) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        store.viewMode = .transcript
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: 9) {
+                        if let latest {
+                            HStack(spacing: 4.5) {
+                                Image(systemName: isMic ? "mic.fill" : "waveform")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(isMic ? Theme.muted : Theme.pillIndigo)
+                                Text(displaySpeaker(latest.source))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Theme.ink)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Theme.surface.opacity(0.9), in: Capsule())
+                            .overlay(Capsule().stroke(Theme.border, lineWidth: 0.75))
+
+                            Text(latest.text)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(latest.isVolatile ? Theme.muted : Theme.ink.opacity(0.94))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.subtle)
+                            Text(store.recording.liveStatus.isEmpty ? "Listening for speech…" : store.recording.liveStatus)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(Theme.subtle)
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help("Open full live Transcript (⌘5)")
+                .accessibilityLabel("Open full live Transcript")
 
-                if store.passages.isEmpty {
-                    Text("Draft passages from local Whisper will appear here as you speak.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.subtle)
-                } else {
-                    ScrollViewReader { reader in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 12) {
-                                ForEach(store.passages) { p in
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 0) {
-                                            Text("\(shortSource(p.source)) · \(p.stamp)")
-                                                .foregroundStyle(Theme.muted)
-                                            if p.isVolatile {
-                                                Text(" · live")
-                                                    .foregroundStyle(Theme.subtle)
-                                            }
-                                        }
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-
-                                        Text(p.text)
-                                            .font(.system(size: 13.5))
-                                            .italic(p.isVolatile)
-                                            .foregroundStyle(p.isVolatile ? Theme.muted : Theme.ink)
-                                            .lineSpacing(3)
-                                            .textSelection(.enabled)
-                                    }
-                                    .id(p.id)
-                                    .accessibilityElement(children: .combine)
-                                    .accessibilityLabel("\(shortSource(p.source)) at \(p.stamp)\(p.isVolatile ? ", live draft" : ""): \(p.text)")
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 180)
-                        .onChange(of: store.passages.last?.id) { _, last in
-                            if let last { reader.scrollTo(last, anchor: .bottom) }
-                        }
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showLiveCaptions = false
                     }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.subtle)
+                        .frame(width: 20, height: 20)
+                        .background(Theme.surface.opacity(0.9), in: Circle())
+                        .overlay(Circle().stroke(Theme.border, lineWidth: 0.75))
                 }
+                .buttonStyle(.plain)
+                .help("Hide live captions")
+                .accessibilityLabel("Hide live captions")
             }
-            .padding(16)
-            .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .frame(maxWidth: 520)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 1))
+            .shadow(color: .black.opacity(0.08), radius: 14, y: 4)
+            .animation(.easeOut(duration: 0.16), value: latest?.text)
+        } else {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showLiveCaptions = true
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Theme.live)
+                        .frame(width: 5.5, height: 5.5)
+                    Text("Live captions")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+            }
+            .buttonStyle(.plain)
+            .help("Show floating live captions")
         }
     }
 
@@ -1000,8 +1049,15 @@ struct NotebookWindow: View {
             title: "New project",
             confirmTitle: "Create",
             onCancel: { adding = false },
-            onSave: { name, colorID, icon in
-                store.createProject(name, assign: false, colorID: colorID, icon: icon)
+            onSave: { name, description, colorID, icon, vocabulary in
+                store.createProject(
+                    name,
+                    assign: false,
+                    projectDescription: description,
+                    colorID: colorID,
+                    icon: icon,
+                    vocabulary: vocabulary
+                )
                 adding = false
             }
         )
@@ -1012,11 +1068,20 @@ struct NotebookWindow: View {
             title: "Edit project",
             confirmTitle: "Save",
             initialName: project.name,
+            initialDescription: project.projectDescription,
             initialColorID: project.colorID,
             initialIcon: project.icon,
+            initialVocabulary: project.vocabulary,
             onCancel: { renamingProject = nil },
-            onSave: { name, colorID, icon in
-                store.updateProject(project, name: name, colorID: colorID, icon: icon)
+            onSave: { name, description, colorID, icon, vocabulary in
+                store.updateProject(
+                    project,
+                    name: name,
+                    projectDescription: description,
+                    colorID: colorID,
+                    icon: icon,
+                    vocabulary: vocabulary
+                )
                 renamingProject = nil
             }
         )

@@ -324,6 +324,97 @@ enum CoreModelTests {
                     throw OllamaError.modelMissing("gemma3:4b")
                 }
             }
+
+            suite.test("Project vocabulary is backward-compatible and VocabularyPromptBuilder composes bounded prompts") {
+                // Legacy Projects.json without vocabulary field must decode cleanly
+                let legacyID = UUID()
+                let legacyJSON = """
+                {"id":"\(legacyID.uuidString)","name":"Legacy Project","colorID":"blue","icon":"cpu.fill"}
+                """
+                let decodedLegacy = try JSONDecoder().decode(Project.self, from: Data(legacyJSON.utf8))
+                expectEqual(decodedLegacy.id, legacyID)
+                expectEqual(decodedLegacy.name, "Legacy Project")
+                expectEqual(decodedLegacy.projectDescription, "")
+                expectEqual(decodedLegacy.vocabulary, [])
+
+                // Round-trip with description and vocabulary
+                let modern = Project(
+                    id: UUID(),
+                    name: "Audio Pipeline",
+                    projectDescription: "Low-latency CoreAudio capture and Whisper decode.",
+                    colorID: "crimson",
+                    icon: "waveform",
+                    vocabulary: ["CoreAudio", "whisper.cpp", "TSan"]
+                )
+                let encoded = try JSONEncoder().encode(modern)
+                let decodedModern = try JSONDecoder().decode(Project.self, from: encoded)
+                expectEqual(decodedModern, modern)
+                expectEqual(
+                    VocabularyPromptBuilder.ollamaProjectContextSection(
+                        projectName: modern.name,
+                        projectDescription: modern.projectDescription
+                    ),
+                    "Project context (Audio Pipeline): Low-latency CoreAudio capture and Whisper decode."
+                )
+                expect(VocabularyPromptBuilder.ollamaProjectContextSection(projectName: modern.name, projectDescription: "   ") == nil)
+
+                // Parsing and case-insensitive deduplication preserve first-seen casing
+                let parsed = VocabularyPromptBuilder.parse("CoreAudio, whisper.cpp\n coreaudio,  TSan , , tsan ")
+                expectEqual(parsed, ["CoreAudio", "whisper.cpp", "TSan"])
+                expectEqual(VocabularyPromptBuilder.serialize(parsed), "CoreAudio, whisper.cpp, TSan")
+
+                // Backtick extraction captures short inline identifiers and ignores fenced code blocks
+                let notes = """
+                Discuss `CoreAudio` tap and `whisper.cpp` quantization with `Anass`.
+                Ignore `a` and `this is way too many words for a glossary term`.
+                ```swift
+                let `ignoredFence` = 42
+                ```
+                """
+                expectEqual(VocabularyPromptBuilder.extractBacktickedTerms(from: notes), ["CoreAudio", "whisper.cpp", "Anass"])
+
+                // Whisper initial_prompt merges project + global + notes + title and respects maxCharacters cleanly
+                let prompt = VocabularyPromptBuilder.whisperInitialPrompt(
+                    project: ["CoreAudio", "TSan"],
+                    global: ["Anass", "coreaudio", "Margin"],
+                    meetingTitle: "Q2 Audio Architecture",
+                    notes: "Review `LiveWhisper` latency."
+                )
+                expectEqual(prompt, "CoreAudio, TSan, Anass, Margin, LiveWhisper, Q2 Audio Architecture")
+
+                let untitledPrompt = VocabularyPromptBuilder.whisperInitialPrompt(
+                    project: ["CoreAudio"],
+                    global: [],
+                    meetingTitle: "Untitled meeting"
+                )
+                expectEqual(untitledPrompt, "CoreAudio")
+
+                let bounded = VocabularyPromptBuilder.whisperInitialPrompt(
+                    project: ["CoreAudio", "whisper.cpp", "AudioHardwareCreateProcessTap", "TSan"],
+                    global: [],
+                    meetingTitle: "",
+                    maxCharacters: 26
+                )
+                expectEqual(bounded, "CoreAudio, whisper.cpp")
+                expect(bounded.count <= 26)
+
+                // Live prompt combination keeps domain vocabulary first and appends rolling context within budget
+                let liveCombined = VocabularyPromptBuilder.combineLivePrompt(
+                    initialPrompt: "CoreAudio, TSan",
+                    contextTail: "we noticed the ring buffer drained cleanly",
+                    maxCharacters: 40
+                )
+                expect(liveCombined.hasPrefix("CoreAudio, TSan. "))
+                expect(liveCombined.count <= 40)
+
+                // Ollama glossary section formatting
+                expect(VocabularyPromptBuilder.ollamaGlossarySection(terms: []) == nil)
+                let glossary = VocabularyPromptBuilder.ollamaGlossarySection(terms: ["CoreAudio", "TSan", "coreaudio"])
+                expectEqual(
+                    glossary,
+                    "Key vocabulary and exact spellings (use these exact spellings when relevant): CoreAudio, TSan"
+                )
+            }
         }
     }
 }

@@ -408,6 +408,75 @@ enum ObservableStoreTests {
                     expectEqual(buckets.last?.meetings, 1)
                 }
             }
+
+            suite.test("Project and global vocabulary persist across reloads and compose active Whisper/Ollama context") {
+                let tempRoot = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("MarginVocabularyStoreTests-\(UUID().uuidString)", isDirectory: true)
+                let libraryURL = tempRoot.appendingPathComponent("Meetings", isDirectory: true)
+                let previousGlobal = UserDefaults.standard.string(forKey: VocabularyPromptBuilder.globalStorageKey)
+                defer {
+                    if let previousGlobal {
+                        UserDefaults.standard.set(previousGlobal, forKey: VocabularyPromptBuilder.globalStorageKey)
+                    } else {
+                        UserDefaults.standard.removeObject(forKey: VocabularyPromptBuilder.globalStorageKey)
+                    }
+                    try? FileManager.default.removeItem(at: tempRoot)
+                }
+
+                UserDefaults.standard.set("Anass, Margin, coreaudio", forKey: VocabularyPromptBuilder.globalStorageKey)
+
+                try await MainActor.run {
+                    let store = NoteStore(library: libraryURL, startMonitoring: false)
+                    store.createProject(
+                        "Core Audio",
+                        assign: true,
+                        projectDescription: "System tap and live transcription reliability.",
+                        colorID: "crimson",
+                        icon: "waveform",
+                        vocabulary: ["CoreAudio", "TSan", "tsan"]
+                    )
+                    let project = try unwrapProject(store.projects.first)
+                    expectEqual(project.projectDescription, "System tap and live transcription reliability.")
+                    expectEqual(project.vocabulary, ["CoreAudio", "TSan"])
+                    expectEqual(
+                        store.activeProjectContext,
+                        "Project context (Core Audio): System tap and live transcription reliability."
+                    )
+
+                    store.edit { details in
+                        details.title = "HAL Tap Review"
+                        if let firstID = details.blocks.first?.id {
+                            details.blocks[0] = .text(id: firstID, content: "Inspect `LiveWhisper` and `CATapDescription`.")
+                        }
+                    }
+                    _ = try store.save()
+
+                    expectEqual(
+                        store.activeVocabulary,
+                        ["CoreAudio", "TSan", "Anass", "Margin", "LiveWhisper", "CATapDescription"]
+                    )
+                    expectEqual(
+                        store.activeWhisperPrompt,
+                        "CoreAudio, TSan, Anass, Margin, LiveWhisper, CATapDescription, HAL Tap Review"
+                    )
+
+                    store.updateProject(
+                        project,
+                        name: "Core Audio",
+                        colorID: project.colorID,
+                        icon: project.icon,
+                        vocabulary: ["CoreAudio", "whisper.cpp"]
+                    )
+
+                    let reloaded = NoteStore(library: libraryURL, startMonitoring: false)
+                    let persisted = try unwrapProject(reloaded.projects.first)
+                    expectEqual(persisted.vocabulary, ["CoreAudio", "whisper.cpp"])
+                    expectEqual(
+                        reloaded.activeVocabulary,
+                        ["CoreAudio", "whisper.cpp", "Anass", "Margin", "LiveWhisper", "CATapDescription"]
+                    )
+                }
+            }
         }
     }
 

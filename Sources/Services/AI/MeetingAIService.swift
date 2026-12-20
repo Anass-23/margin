@@ -25,12 +25,20 @@ struct MeetingAIService: Sendable {
         template: MeetingTemplate,
         customTemplate: CustomTemplate? = nil,
         existingFollowUpEmail: FollowUpEmail? = nil,
+        projectContext: String? = nil,
+        vocabulary: [String] = [],
         folder: URL
     ) async throws -> MeetingReport {
         var evidenceParts = [String]()
         evidenceParts.append("Meeting date: " + meetingDate.formatted(date: .long, time: .shortened))
         if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             evidenceParts.append("Current title: " + title)
+        }
+        if let projectContext, !projectContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            evidenceParts.append(projectContext)
+        }
+        if let glossary = VocabularyPromptBuilder.ollamaGlossarySection(terms: vocabulary) {
+            evidenceParts.append(glossary)
         }
         let trimmedNotes = userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNotes.isEmpty {
@@ -97,7 +105,9 @@ struct MeetingAIService: Sendable {
         report: MeetingReport?,
         title: String,
         meetingDate: Date,
-        tone: EmailTone
+        tone: EmailTone,
+        projectContext: String? = nil,
+        vocabulary: [String] = []
     ) async throws -> FollowUpEmail {
         struct EmailReply: Decodable {
             let subject: String
@@ -108,6 +118,12 @@ struct MeetingAIService: Sendable {
         parts.append("Meeting date: " + meetingDate.formatted(date: .long, time: .shortened))
         if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             parts.append("Meeting title: " + title)
+        }
+        if let projectContext, !projectContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append(projectContext)
+        }
+        if let glossary = VocabularyPromptBuilder.ollamaGlossarySection(terms: vocabulary) {
+            parts.append(glossary)
         }
         if let report, !report.isEmpty {
             var briefLines = [String]()
@@ -176,6 +192,8 @@ struct MeetingAIService: Sendable {
         report: MeetingReport? = nil,
         title: String,
         imagesBase64: [String] = [],
+        projectContext: String? = nil,
+        vocabulary: [String] = [],
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> (text: String, citations: [Int]) {
         struct AskReply: Decodable {
@@ -191,6 +209,12 @@ struct MeetingAIService: Sendable {
         var context = [String]()
         if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             context.append("Meeting title: " + title)
+        }
+        if let projectContext, !projectContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            context.append(projectContext)
+        }
+        if let glossary = VocabularyPromptBuilder.ollamaGlossarySection(terms: vocabulary) {
+            context.append(glossary)
         }
         if let report, !report.isEmpty {
             var briefParts = [String]()

@@ -788,7 +788,16 @@ struct SettingsSpeechPane: View {
     @Binding var importing: Bool
     @Binding var errorMessage: String
     @AppStorage("whisperModel") private var selectedWhisperModel = Engines.turbo
+    @AppStorage(VocabularyPromptBuilder.globalStorageKey) private var globalVocabularyText = ""
+    @State private var globalVocabularyDraft = ""
     @State private var showAdvancedImport = false
+
+    private var globalVocabularyBinding: Binding<[String]> {
+        Binding(
+            get: { VocabularyPromptBuilder.parse(globalVocabularyText) },
+            set: { globalVocabularyText = VocabularyPromptBuilder.serialize($0) }
+        )
+    }
 
     var body: some View {
         let _ = stats.whisperRevision
@@ -828,6 +837,23 @@ struct SettingsSpeechPane: View {
                         gpuBudget: specs.gpuBudgetLabel,
                         guidance: specs.speechAdvisorNote,
                         accent: Theme.rose
+                    )
+                }
+                .padding(14)
+            }
+
+            // Personal vocabulary (shared across all meetings)
+            SettingsCard(title: "Personal vocabulary") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Add your name, company, teammates, internal product names, or recurring acronyms that speech recognition often mishears. Margin combines this list with each project's vocabulary to guide Whisper and Ollama.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    VocabularyChipsEditor(
+                        terms: globalVocabularyBinding,
+                        draft: $globalVocabularyDraft,
+                        placeholder: "e.g. Anass, Margin, CoreAudio, QBR"
                     )
                 }
                 .padding(14)

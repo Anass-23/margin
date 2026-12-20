@@ -246,6 +246,7 @@ struct WhisperTranscriptionService: Sendable {
     func transcribe(
         folder: URL,
         force: Bool = false,
+        initialPrompt: String = "",
         onProgress: (@Sendable (TranscriptionProgress) -> Void)? = nil
     ) async throws -> [Passage] {
         let saved = Engines.transcriptFile(folder)
@@ -265,6 +266,7 @@ struct WhisperTranscriptionService: Sendable {
                 folder: folder,
                 model: model,
                 saved: saved,
+                initialPrompt: initialPrompt,
                 onProgress: onProgress
             )
             await WhisperEngine.shared.evictIfConstrainedMemory()
@@ -340,6 +342,7 @@ struct WhisperTranscriptionService: Sendable {
         folder: URL,
         model: URL,
         saved: URL,
+        initialPrompt: String,
         onProgress: (@Sendable (TranscriptionProgress) -> Void)?
     ) async throws -> [Passage] {
         var scoredByTrack: [String: [TranscriptQualityFilter.ScoredPassage]] = [:]
@@ -363,7 +366,8 @@ struct WhisperTranscriptionService: Sendable {
                     name: entry.name,
                     model: model,
                     trackDurationSec: max(1.0, entry.durationSec),
-                    initialLanguage: lastLanguage
+                    initialLanguage: lastLanguage,
+                    initialPrompt: initialPrompt
                 ) { trackFraction, detectedLang in
                     if let detectedLang { lastLanguage = detectedLang }
                     let overall = min(0.96, max(0.03, (baseOffset + entry.durationSec * trackFraction) / totalDuration))
@@ -431,6 +435,7 @@ struct WhisperTranscriptionService: Sendable {
         model: URL,
         trackDurationSec: Double,
         initialLanguage: String?,
+        initialPrompt: String,
         onTrackProgress: (Double, String?) -> Void
     ) async throws -> ([TranscriptQualityFilter.ScoredPassage], String?) {
         let reader = try await openReaderIfNonEmpty(url: url)
@@ -499,7 +504,7 @@ struct WhisperTranscriptionService: Sendable {
                 let segments = try await WhisperEngine.shared.decode(
                     model: model,
                     samples: slice,
-                    prompt: ""
+                    prompt: initialPrompt
                 )
 
                 if let lang = segments.first?.language, !lang.isEmpty {

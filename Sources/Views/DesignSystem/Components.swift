@@ -326,6 +326,112 @@ struct MenuRow: View {
     }
 }
 
+/// Reusable Apple-native vocabulary input and removable chip list for acronyms, product names, and people.
+struct VocabularyChipsEditor: View {
+    @Binding var terms: [String]
+    @Binding var draft: String
+    var placeholder: String = "Add terms, comma-separated (e.g. CoreAudio, TSan, Ollama)"
+    var caption: String? = nil
+
+    private var canAdd: Bool {
+        !VocabularyPromptBuilder.parse(draft).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                TextField(placeholder, text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7.5)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                            .stroke(Theme.borderStrong, lineWidth: 1)
+                    )
+                    .onSubmit {
+                        commitDraft()
+                    }
+
+                Button("Add") {
+                    commitDraft()
+                }
+                .buttonStyle(SoftPillStyle())
+                .disabled(!canAdd)
+            }
+
+            if !terms.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(terms, id: \.self) { term in
+                        HStack(spacing: 5) {
+                            Text(term)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+
+                            Button {
+                                removeTerm(term)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Theme.subtle)
+                                    .frame(width: 14, height: 14)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove \(term)")
+                            .accessibilityLabel("Remove \(term)")
+                        }
+                        .padding(.leading, 9)
+                        .padding(.trailing, 6)
+                        .padding(.vertical, 4.5)
+                        .background(Theme.surface, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                    }
+
+                    if terms.count >= 3 {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                terms = []
+                            }
+                        } label: {
+                            Text("Clear all")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.subtle)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 4.5)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if let caption, !caption.isEmpty {
+                Text(caption)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func commitDraft() {
+        let parsed = VocabularyPromptBuilder.parse(draft)
+        guard !parsed.isEmpty else { return }
+        withAnimation(.easeOut(duration: 0.14)) {
+            terms = VocabularyPromptBuilder.deduplicate(terms + parsed)
+        }
+        draft = ""
+    }
+
+    private func removeTerm(_ term: String) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            terms.removeAll { $0 == term }
+        }
+    }
+}
+
 extension View {
     /// Applies Apple's native soft top scroll-edge effect on macOS 26+ while compiling cleanly for macOS 15 release targets.
     @ViewBuilder

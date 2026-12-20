@@ -943,17 +943,20 @@ actor LiveWhisper {
     private var window = IncrementalTranscriptWindow()
     private let model: URL
     private let feed: LiveAudioFeed
+    private let initialPrompt: String
     private let decoder: DecodeHandler
 
     init(
         model: URL,
         feed: LiveAudioFeed,
+        initialPrompt: String = "",
         decoder: @escaping DecodeHandler = { model, samples, prompt in
             try await WhisperEngine.shared.decode(model: model, samples: samples, prompt: prompt)
         }
     ) {
         self.model = model
         self.feed = feed
+        self.initialPrompt = initialPrompt
         self.decoder = decoder
     }
 
@@ -1030,7 +1033,11 @@ actor LiveWhisper {
             let pauseThreshold = max(Float(0.0035), min(Float(0.012), windowRMS * 0.25))
             let pausedAtTail = tailRMS < pauseThreshold
 
-            let rawSegments = try await decoder(model, samples, state.contextTail)
+            let combinedPrompt = VocabularyPromptBuilder.combineLivePrompt(
+                initialPrompt: initialPrompt,
+                contextTail: state.contextTail
+            )
+            let rawSegments = try await decoder(model, samples, combinedPrompt)
 
             let scoredRaw = rawSegments.map { seg in
                 let rms = SpeechActivityDetector.segmentRMS(in: samples, startSec: seg.startSec, endSec: seg.endSec)

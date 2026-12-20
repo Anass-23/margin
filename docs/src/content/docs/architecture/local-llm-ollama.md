@@ -52,6 +52,7 @@ Two details make Ask Margin feel immediate while remaining grounded:
 1. **Incremental `"answer"` extraction:** Even though Ollama returns a structured JSON object (`{"answer": "...", "citations": [3, 7]}`), `extractPartialJSONAnswer` incrementally unescapes the `"answer"` string as NDJSON tokens arrive, streaming live prose into the active `ChatTurn` instead of waiting for the entire JSON object to close.
 2. **Validated passage citations:** On completion, cited indices are bounds-checked against the meeting's `[Passage]` array and rendered as clickable timestamp chips that play the exact backing audio slice via `AudioPlayerController`.
 3. **Plain human prose rules:** System prompts across brief synthesis, follow-up emails, and Ask Margin instruct local models to write direct prose without em dashes, double hyphens, semicolons, or decorative dividers.
+4. **Project context and exact-spelling glossary:** When a meeting belongs to a project with a description or vocabulary list (or when Personal vocabulary or `` `backticked` `` note terms are present), `NoteStore` passes `activeProjectContext` and `activeVocabulary` into `generateReport`, `generateFollowUpEmail`, and `ask` so Ollama understands project background and preserves exact spellings even if Whisper slightly misheard a rare term.
 
 ## Hardware-tier model advisor & resumable downloads
 
@@ -60,7 +61,7 @@ Two details make Ask Margin feel immediate while remaining grounded:
 - **Right-sized fit badges (`ModelFit`):** Classifies each model as `Recommended`, `Fits well`, `Lightweight` (avoiding undersized 3B/tiny recommendations on 32–64+ GB Macs), `Tight`, or `Too large`, with per-model and combined-pair unified-memory headroom explanations.
 - **Resumable Pause / Resume & Stop (`RuntimeViewModel`):**
   - **Whisper downloads:** Pause via `URLSessionDownloadTask.cancel(byProducingResumeData:)` and resume seamlessly via `session.downloadTask(withResumeData:)` without losing downloaded bytes.
-  - **Ollama pulls:** Pause cleanly cancels the active `/api/pull` stream and resumes from Ollama's on-disk partial blob cache on Resume, while Stop cancels without surfacing false error toasts.
+  - **Ollama pulls:** Pause cleanly cancels the active `/api/pull` stream and resumes from Ollama's on-disk partial blob cache on Resume, while Stop cancels without surfacing false error toasts. During onboarding, Setup Wizard downloads remain non-blocking so users can stop them or continue in the background while using the app.
 
 ## Visibility-aware system telemetry
 
