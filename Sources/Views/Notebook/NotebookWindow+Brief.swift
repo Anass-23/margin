@@ -576,34 +576,52 @@ extension NotebookWindow {
         }
     }
 
-    // MARK: - Transcript View (Speaker-Labeled + Search + Live Playback Sync)
+    // MARK: - Transcript View (Editorial Turns + Speaker Filter + Search Highlighting)
 
     var transcriptBody: some View {
         let query = transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayedPassages: [Passage] = query.isEmpty
-            ? store.passages
-            : store.passages.filter {
-                $0.text.localizedCaseInsensitiveContains(query)
-                    || displaySpeaker($0.source).localizedCaseInsensitiveContains(query)
-            }
+        let hasMic = store.passages.contains { $0.source == "Microphone" }
+        let hasCall = store.passages.contains { $0.source != "Microphone" }
+        let showSpeakerFilter = hasMic && hasCall
+        let effectiveFilter: TranscriptSpeakerFilter = showSpeakerFilter ? transcriptSpeakerFilter : .all
 
-        return VStack(alignment: .leading, spacing: 14) {
+        let displayedPassages: [Passage] = store.passages.filter { p in
+            let matchesSpeaker: Bool = switch effectiveFilter {
+            case .all: true
+            case .you: p.source == "Microphone"
+            case .call: p.source != "Microphone"
+            }
+            guard matchesSpeaker else { return false }
+            guard !query.isEmpty else { return true }
+            return p.text.localizedCaseInsensitiveContains(query)
+                || displaySpeaker(p.source).localizedCaseInsensitiveContains(query)
+        }
+        let turns = TranscriptTurnGroup.group(displayedPassages)
+
+        return VStack(alignment: .leading, spacing: 18) {
             if store.passages.isEmpty {
                 VStack(alignment: .leading, spacing: 16) {
-                    PlayfulEmptyBadge(icon: "waveform", color: Theme.crimson)
+                    PlayfulEmptyBadge(
+                        icon: "waveform",
+                        color: store.isViewingActiveRecording ? Theme.live : Theme.crimson
+                    )
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(store.hasAudio ? "Ready when you are" : "No recording yet")
+                        Text(store.isViewingActiveRecording
+                             ? (store.recording.liveStatus.isEmpty ? "Listening for speech…" : store.recording.liveStatus)
+                             : (store.hasAudio ? "Ready when you are" : "No recording yet"))
                             .font(.system(size: 18, weight: .semibold))
                             .tracking(-0.3)
-                        Text(store.hasAudio
-                            ? "Run local Whisper for a speaker-labeled transcript you can search, click, and play back, or press play below right now."
-                            : "Hit Record on the bottom bar to capture your call and get a timestamped local transcript.")
+                        Text(store.isViewingActiveRecording
+                            ? "Live passages from local Whisper (\(Engines.name(selectedWhisperModel))) will stream here as you speak."
+                            : (store.hasAudio
+                                ? "Run local Whisper for a speaker-labeled transcript you can search, click, and play back, or press play below right now."
+                                : "Hit Record on the bottom bar to capture your call and get a timestamped local transcript."))
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.muted)
                             .lineSpacing(3.5)
                     }
-                    if store.hasAudio {
+                    if store.hasAudio && !store.isViewingActiveRecording {
                         Button {
                             store.startTranscription(force: false)
                         } label: {
@@ -618,8 +636,8 @@ extension NotebookWindow {
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.border, lineWidth: 1))
             } else {
-                // Clean search & re-transcribe header
-                HStack(spacing: 10) {
+                // Unified editorial control bar
+                HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11.5, weight: .medium))
@@ -636,20 +654,85 @@ extension NotebookWindow {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6.5)
-                    .frame(maxWidth: 260)
+                    .frame(maxWidth: 230)
                     .background(Theme.surface, in: Capsule())
                     .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
 
-                    Spacer()
+                    if showSpeakerFilter {
+                        HStack(spacing: 2) {
+                            ForEach(TranscriptSpeakerFilter.allCases) { option in
+                                let active = effectiveFilter == option
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        transcriptSpeakerFilter = option
+                                    }
+                                } label: {
+                                    Text(option.label)
+                                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                        .foregroundStyle(active ? Theme.ink : Theme.muted)
+                                        .padding(.horizontal, 9.5)
+                                        .padding(.vertical, 4.5)
+                                        .background(active ? Theme.card : Color.clear, in: Capsule())
+                                        .shadow(color: active ? .black.opacity(0.06) : .clear, radius: 2, y: 0.5)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(2.5)
+                        .background(Theme.surface, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                    }
 
-                    Text(query.isEmpty ? "\(store.passages.count) passages" : "\(displayedPassages.count) of \(store.passages.count)")
+                    Spacer(minLength: 6)
+
+                    if !query.isEmpty || effectiveFilter != .all {
+                        Text("\(displayedPassages.count) of \(store.passages.count)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.subtle)
+                            .monospacedDigit()
+                    }
+
+                    Button {
+                        let formatted = displayedPassages.map { p in
+                            "\(displaySpeaker(p.source)) [\(p.stamp)]\n\(p.text)"
+                        }.joined(separator: "\n\n")
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(formatted, forType: .string)
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            copiedTranscriptFeedback = true
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.5))
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                copiedTranscriptFeedback = false
+                            }
+                        }
+                    } label: {
+                        Label(
+                            copiedTranscriptFeedback ? "Copied" : "Copy",
+                            systemImage: copiedTranscriptFeedback ? "checkmark" : "doc.on.doc"
+                        )
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Theme.subtle)
-                        .monospacedDigit()
+                    }
+                    .buttonStyle(SoftPillStyle())
+                    .disabled(displayedPassages.isEmpty)
+                    .help("Copy visible transcript")
 
-                    if store.hasAudio {
+                    if store.isViewingActiveRecording {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Theme.live)
+                                .frame(width: 6, height: 6)
+                            Text("Live")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.live)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Theme.live.opacity(0.12), in: Capsule())
+                    } else if store.hasAudio {
                         Button {
                             store.startTranscription(force: true)
                         } label: {
@@ -661,28 +744,83 @@ extension NotebookWindow {
                         .help("Run a full offline Whisper pass for higher accuracy")
                     }
                 }
-                .padding(.bottom, 4)
+                .padding(.bottom, 2)
 
                 if displayedPassages.isEmpty {
-                    Text("No passages match \"\(query)\".")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(Theme.subtle)
-                        .padding(.vertical, 12)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(query.isEmpty ? "No passages for this speaker." : "No passages match \"\(query)\".")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                        Button("Clear filters") {
+                            transcriptSearch = ""
+                            transcriptSpeakerFilter = .all
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.ink)
+                    }
+                    .padding(.vertical, 16)
                 } else {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(displayedPassages) { p in
-                            TranscriptPassageRow(
-                                passage: p,
-                                speakerLabel: displaySpeaker(p.source),
-                                speakerColor: speakerTint(p.source),
-                                player: store.audioPlayer,
-                                canPlay: store.hasAudio
-                            ) {
-                                if store.audioPlayer.playing && store.audioPlayer.playingPassageID == p.id {
-                                    store.audioPlayer.pause()
-                                } else {
-                                    store.playFromPassage(p)
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        ForEach(turns) { turn in
+                            let isMic = turn.source == "Microphone"
+                            VStack(alignment: .leading, spacing: 6) {
+                                // Editorial speaker header
+                                HStack(spacing: 8) {
+                                    Image(systemName: isMic ? "mic.fill" : "waveform")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(isMic ? Theme.muted : Theme.pillIndigo)
+                                        .frame(width: 22, height: 22)
+                                        .background(
+                                            isMic ? Theme.surface : Theme.pillIndigo.opacity(0.12),
+                                            in: Circle()
+                                        )
+                                        .overlay(
+                                            Circle()
+                                                .stroke(isMic ? Theme.border : Theme.pillIndigo.opacity(0.22), lineWidth: 1)
+                                        )
+
+                                    Text(displaySpeaker(turn.source))
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(Theme.ink)
+
+                                    Text(turn.firstStamp)
+                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Theme.subtle)
+
+                                    if turn.passages.contains(where: \.isVolatile) {
+                                        Text("Live")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(Theme.live)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Theme.live.opacity(0.12), in: Capsule())
+                                    }
+
+                                    Spacer(minLength: 0)
                                 }
+
+                                // Grouped passages under this speaker turn
+                                VStack(alignment: .leading, spacing: 2) {
+                                    ForEach(turn.passages) { p in
+                                        TranscriptPassageRow(
+                                            passage: p,
+                                            speakerLabel: displaySpeaker(p.source),
+                                            searchQuery: query,
+                                            showTimestampInline: turn.passages.count > 1,
+                                            player: store.audioPlayer,
+                                            canPlay: store.hasAudio
+                                        ) {
+                                            if store.audioPlayer.playing && store.audioPlayer.playingPassageID == p.id {
+                                                store.audioPlayer.pause()
+                                            } else {
+                                                store.playFromPassage(p)
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(.leading, 26)
                             }
                         }
                     }
@@ -975,16 +1113,64 @@ private struct PassageCitationChip: View {
     }
 }
 
+enum TranscriptSpeakerFilter: String, CaseIterable, Identifiable {
+    case all
+    case you
+    case call
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .you: return "You"
+        case .call: return "Call"
+        }
+    }
+}
+
+/// Groups consecutive passages from the same speaker into calm, readable conversation turns.
+struct TranscriptTurnGroup: Identifiable {
+    let id: String
+    let source: String
+    let passages: [Passage]
+
+    var firstStamp: String {
+        passages.first?.stamp ?? "0:00"
+    }
+
+    static func group(_ passages: [Passage], maxGapSeconds: Double = 14.0) -> [TranscriptTurnGroup] {
+        var groups = [TranscriptTurnGroup]()
+        for passage in passages {
+            if let last = groups.last,
+               last.source == passage.source,
+               let prevEnd = last.passages.last?.endSeconds,
+               (passage.seconds - prevEnd) <= maxGapSeconds {
+                groups[groups.count - 1] = TranscriptTurnGroup(
+                    id: last.id,
+                    source: last.source,
+                    passages: last.passages + [passage]
+                )
+            } else {
+                groups.append(TranscriptTurnGroup(id: passage.id, source: passage.source, passages: [passage]))
+            }
+        }
+        return groups
+    }
+}
+
 /// Dedicated leaf row for transcript passages so only the active passage highlights on playback ticks.
 private struct TranscriptPassageRow: View {
     let passage: Passage
     let speakerLabel: String
-    let speakerColor: Color
+    let searchQuery: String
+    let showTimestampInline: Bool
     let player: AudioPlayerController
     let canPlay: Bool
     let onTogglePlay: () -> Void
 
     @State private var hovered = false
+    @State private var copied = false
 
     private var isActive: Bool {
         player.playingPassageID == passage.id
@@ -994,56 +1180,100 @@ private struct TranscriptPassageRow: View {
         player.playing && isActive
     }
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Button(action: onTogglePlay) {
-                HStack(spacing: 5) {
-                    Image(systemName: isPlayingHere ? "pause.fill" : "play.fill")
-                        .font(.system(size: 8))
-                        .opacity(isPlayingHere || hovered ? 1 : 0.55)
-                    Text(passage.stamp)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                }
-                .foregroundStyle(isPlayingHere ? Theme.obsidianFg : Theme.muted)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
-                .background(
-                    isPlayingHere ? Theme.obsidian : (hovered ? Theme.selected : Theme.surface),
-                    in: Capsule()
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(!canPlay)
-            .frame(width: 72, alignment: .leading)
-            .accessibilityLabel(isPlayingHere ? "Pause playback at \(passage.stamp)" : "Play \(speakerLabel) at \(passage.stamp)")
-            .accessibilityValue(isPlayingHere ? "Playing" : "Paused")
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(speakerColor)
-                        .frame(width: 6, height: 6)
-                    Text(speakerLabel)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(speakerColor)
-                }
-
-                Text(passage.text)
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(Theme.ink.opacity(0.92))
-                    .lineSpacing(4.5)
-                    .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var highlightedText: AttributedString {
+        var attr = AttributedString(passage.text)
+        guard !searchQuery.isEmpty else { return attr }
+        var searchStart = attr.startIndex
+        while searchStart < attr.endIndex,
+              let range = attr[searchStart..<attr.endIndex].range(of: searchQuery, options: [.caseInsensitive, .diacriticInsensitive]) {
+            attr[range].backgroundColor = Color.orange.opacity(0.24)
+            attr[range].foregroundColor = Theme.ink
+            searchStart = range.upperBound
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        return attr
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(highlightedText)
+                .font(.system(size: 14.5))
+                .foregroundStyle(passage.isVolatile ? Theme.muted : Theme.ink.opacity(0.92))
+                .lineSpacing(4.5)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 4) {
+                if hovered || copied {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(passage.text, forType: .string)
+                        withAnimation(.easeOut(duration: 0.14)) { copied = true }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.2))
+                            withAnimation(.easeOut(duration: 0.14)) { copied = false }
+                        }
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(copied ? Theme.live : Theme.muted)
+                            .frame(width: 24, height: 22)
+                            .background(Theme.card, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy passage")
+                    .accessibilityLabel("Copy passage")
+                }
+
+                if canPlay && (hovered || isActive || showTimestampInline) {
+                    Button(action: onTogglePlay) {
+                        HStack(spacing: 4) {
+                            Image(systemName: isPlayingHere ? "pause.fill" : "play.fill")
+                                .font(.system(size: 7.5))
+                            Text(passage.stamp)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(isPlayingHere ? Theme.obsidianFg : (hovered || isActive ? Theme.ink : Theme.subtle))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            isPlayingHere ? Theme.obsidian : (hovered || isActive ? Theme.card : Color.clear),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(isPlayingHere ? Color.clear : (hovered || isActive ? Theme.border : Color.clear), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(isPlayingHere ? "Pause playback" : "Play from \(passage.stamp)")
+                    .accessibilityLabel(isPlayingHere ? "Pause playback at \(passage.stamp)" : "Play \(speakerLabel) at \(passage.stamp)")
+                    .accessibilityValue(isPlayingHere ? "Playing" : "Paused")
+                }
+            }
+            .padding(.top, 1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(isActive ? Theme.surface : (hovered ? Theme.hover : Color.clear))
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isActive ? Theme.surface : (hovered ? Theme.hover.opacity(0.85) : Color.clear))
         )
+        .overlay(alignment: .leading) {
+            if isActive {
+                Capsule()
+                    .fill(Theme.obsidian)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 1)
+            }
+        }
         .contentShape(Rectangle())
-        .onHover { hovered = $0 }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                hovered = hovering
+            }
+        }
     }
 }
