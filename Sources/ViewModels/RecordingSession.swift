@@ -116,7 +116,7 @@ final class RecordingSession {
 
     // MARK: - Recording Lifecycle
 
-    func start(in folder: URL) async throws {
+    func start(in folder: URL, initialPrompt: String = "") async throws {
         guard !isRecording, !isBusyTransitioning, !isTerminating else { return }
         phase = .starting
 
@@ -194,7 +194,7 @@ final class RecordingSession {
             tapHealth = capturesCallTrack ? .waitingForAudio : .inactive
             phase = .recording(startedAt: .now, folder: folder)
             postAccessibilityAnnouncement("Recording started on \(activeMicName)")
-            startLive(feed: session.liveFeed, folder: folder)
+            startLive(feed: session.liveFeed, folder: folder, initialPrompt: initialPrompt)
         } catch {
             if let createdSession, recorder === createdSession {
                 recorder = nil
@@ -277,11 +277,15 @@ final class RecordingSession {
         phase = .idle
     }
 
-    private func startLive(feed: LiveAudioFeed, folder: URL) {
+    private func startLive(feed: LiveAudioFeed, folder: URL, initialPrompt: String) {
         liveStatus = "Warming up Whisper…"
         liveTask = Task { [weak self] in
             do {
-                let worker = LiveWhisper(model: try Engines.whisperURL(Engines.whisper), feed: feed)
+                let worker = LiveWhisper(
+                    model: try Engines.whisperURL(Engines.whisper),
+                    feed: feed,
+                    initialPrompt: initialPrompt
+                )
                 try await worker.warmUp()
                 try Task.checkCancellation()
                 guard let self, self.activeRecordingFolder == folder else { return }

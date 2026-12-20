@@ -79,6 +79,34 @@ final class NoteStore {
         activeCustomTemplate?.icon ?? selectedTemplate.icon
     }
 
+    var activeProject: Project? {
+        draft.project.flatMap { id in projects.first { $0.id == id } }
+    }
+
+    var activeProjectContext: String? {
+        VocabularyPromptBuilder.ollamaProjectContextSection(
+            projectName: activeProject?.name,
+            projectDescription: activeProject?.projectDescription
+        )
+    }
+
+    var activeVocabulary: [String] {
+        VocabularyPromptBuilder.merge(
+            project: activeProject?.vocabulary ?? [],
+            global: VocabularyPromptBuilder.globalTerms,
+            notes: combinedUserNotesText()
+        )
+    }
+
+    var activeWhisperPrompt: String {
+        VocabularyPromptBuilder.whisperInitialPrompt(
+            project: activeProject?.vocabulary ?? [],
+            global: VocabularyPromptBuilder.globalTerms,
+            meetingTitle: draft.title,
+            notes: combinedUserNotesText()
+        )
+    }
+
     var isViewingActiveRecording: Bool {
         folder != nil && folder == recording.activeRecordingFolder
     }
@@ -331,13 +359,29 @@ final class NoteStore {
         }
     }
 
-    func createProject(_ text: String, assign: Bool, colorID: String? = nil, icon: String? = nil) {
+    func createProject(
+        _ text: String,
+        assign: Bool,
+        projectDescription: String = "",
+        colorID: String? = nil,
+        icon: String? = nil,
+        vocabulary: [String] = []
+    ) {
         guard !processingAI else { return }
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
+        let cleanDescription = projectDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanVocabulary = VocabularyPromptBuilder.deduplicate(vocabulary)
         do {
             let project = projects.first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
-                ?? Project(id: UUID(), name: name, colorID: colorID, icon: icon)
+                ?? Project(
+                    id: UUID(),
+                    name: name,
+                    projectDescription: cleanDescription,
+                    colorID: colorID,
+                    icon: icon,
+                    vocabulary: cleanVocabulary
+                )
             if !projects.contains(where: { $0.id == project.id }) {
                 let next = projects + [project]
                 try FileManager.default.createDirectory(at: projectsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -357,10 +401,24 @@ final class NoteStore {
     }
 
     func renameProject(_ project: Project, to newName: String) {
-        updateProject(project, name: newName, colorID: project.colorID, icon: project.icon)
+        updateProject(
+            project,
+            name: newName,
+            projectDescription: project.projectDescription,
+            colorID: project.colorID,
+            icon: project.icon,
+            vocabulary: project.vocabulary
+        )
     }
 
-    func updateProject(_ project: Project, name newName: String, colorID: String?, icon: String?) {
+    func updateProject(
+        _ project: Project,
+        name newName: String,
+        projectDescription: String? = nil,
+        colorID: String?,
+        icon: String?,
+        vocabulary: [String]? = nil
+    ) {
         guard !processingAI else { return }
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -368,9 +426,20 @@ final class NoteStore {
             message = "A project named \"\(trimmed)\" already exists."
             return
         }
+        let resolvedDescription = projectDescription?.trimmingCharacters(in: .whitespacesAndNewlines) ?? project.projectDescription
+        let resolvedVocabulary = vocabulary.map(VocabularyPromptBuilder.deduplicate) ?? project.vocabulary
         do {
             let next = projects.map {
-                $0.id == project.id ? Project(id: $0.id, name: trimmed, colorID: colorID, icon: icon) : $0
+                $0.id == project.id
+                    ? Project(
+                        id: $0.id,
+                        name: trimmed,
+                        projectDescription: resolvedDescription,
+                        colorID: colorID,
+                        icon: icon,
+                        vocabulary: resolvedVocabulary
+                    )
+                    : $0
             }
             try JSONEncoder().encode(next).write(to: projectsFile, options: .atomic)
             projects = next
@@ -461,7 +530,7 @@ final class NoteStore {
             tab = "Notes"
             passages = []
             message = ""
-            try await recording.start(in: dir)
+            try await recording.start(in: dir, initialPrompt: activeWhisperPrompt)
         } catch {
             message = error.localizedDescription
         }
@@ -686,6 +755,7 @@ final class NoteStore {
                 passages = try await WhisperTranscriptionService.shared.transcribe(
                     folder: dir,
                     force: false,
+                    initialPrompt: activeWhisperPrompt,
                     onProgress: { [weak self] progress in
                         Task { @MainActor [weak self] in
                             guard let self, self.processingAI else { return }
@@ -709,7 +779,9 @@ final class NoteStore {
                 report: report,
                 title: draft.title.isEmpty ? title(dir) : draft.title,
                 meetingDate: date(dir),
-                tone: tone
+                tone: tone,
+                projectContext: activeProjectContext,
+                vocabulary: activeVocabulary
             )
 
             var current = report ?? MeetingReport(template: selectedTemplate, customTemplateName: activeCustomTemplate?.name)
@@ -812,6 +884,7 @@ final class NoteStore {
                 passages = try await WhisperTranscriptionService.shared.transcribe(
                     folder: dir,
                     force: forceRetranscribe,
+                    initialPrompt: activeWhisperPrompt,
                     onProgress: { [weak self] progress in
                         Task { @MainActor [weak self] in
                             guard let self, self.processingAI else { return }
@@ -840,6 +913,8 @@ final class NoteStore {
                     template: chosenTemplate,
                     customTemplate: activeCustom,
                     existingFollowUpEmail: report?.followUpEmail,
+                    projectContext: activeProjectContext,
+                    vocabulary: activeVocabulary,
                     folder: dir
                 )
                 report = generated
@@ -1040,6 +1115,8 @@ final class NoteStore {
                 report: report,
                 title: draft.title,
                 imagesBase64: payloadImages,
+                projectContext: activeProjectContext,
+                vocabulary: activeVocabulary,
                 onPartial: { [weak self] partial in
                     Task { @MainActor [weak self] in
                         guard let self, self.activeAskTurnID == turnID else { return }
