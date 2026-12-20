@@ -19,8 +19,10 @@ env:
 
 jobs:
   release:
-    name: Build, Notarize & Release (macOS 15)
-    runs-on: macos-15
+    name: Build, Notarize & Release (macOS 26 SDK / minos 15.0)
+    runs-on: macos-26
+    env:
+      WHISPER_VERSION: "1.9.6"
     steps:
       - name: Resolve release tag
         id: meta
@@ -41,12 +43,44 @@ jobs:
         with:
           ref: ${{ steps.meta.outputs.tag }}
 
-      - name: Install whisper-cpp and dmgbuild
+      - name: Restore cached whisper.cpp (minos 15.0)
+        id: whisper-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/whisper-prefix
+          key: whisper-cpp-v${{ env.WHISPER_VERSION }}-macos15-arm64-v2
+
+      - name: Build whisper.cpp with macOS 15.0 deployment target
+        if: steps.whisper-cache.outputs.cache-hit != 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew install whisper-cpp
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          WHISPER_SRC="$RUNNER_TEMP/whisper-src"
+          WHISPER_PREFIX="$RUNNER_TEMP/whisper-prefix"
+          mkdir -p "$WHISPER_SRC" "$WHISPER_PREFIX"
+          curl -fL "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v${WHISPER_VERSION}.tar.gz" \
+            | tar -xz --strip-components=1 -C "$WHISPER_SRC"
+          cmake -S "$WHISPER_SRC" -B "$WHISPER_SRC/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$WHISPER_PREFIX" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DBUILD_SHARED_LIBS=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_METAL=ON \
+            -DGGML_METAL_EMBED_LIBRARY=ON \
+            -DGGML_BLAS=ON \
+            -DGGML_OPENMP=OFF \
+            -DWHISPER_BUILD_TESTS=OFF \
+            -DWHISPER_BUILD_EXAMPLES=OFF \
+            -DWHISPER_BUILD_SERVER=OFF
+          cmake --build "$WHISPER_SRC/build" --parallel
+          cmake --install "$WHISPER_SRC/build"
+
+      - name: Install dmgbuild
+        run: |
           python3 -m venv "$RUNNER_TEMP/dmg-venv"
           "$RUNNER_TEMP/dmg-venv/bin/pip" install --no-cache-dir dmgbuild
           echo "$RUNNER_TEMP/dmg-venv/bin" >> "$GITHUB_PATH"
@@ -74,12 +108,26 @@ jobs:
         env:
           BUILD_CONFIG: prod
           BUNDLE_MODELS: "0"
+          WHISPER_PREFIX: ${{ runner.temp }}/whisper-prefix
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
         run: |
           ./scripts/create_dmg.sh
           DMG_PATH=$(ls build/Margin-*.dmg | head -n 1)
           codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
           codesign --verify --deep --strict --verbose=2 build/Margin.app
+          echo "=== Verify minos 15.0 & macOS 26 SDK ==="
+          otool -l build/Margin.app/Contents/MacOS/Margin | grep -A3 LC_BUILD_VERSION | head -n 4
+          for lib in build/Margin.app/Contents/Frameworks/*.dylib; do
+            [ -f "$lib" ] && [ ! -L "$lib" ] || continue
+            echo "--- $(basename "$lib") ---"
+            otool -l "$lib" | grep -A3 LC_BUILD_VERSION | head -n 4
+            otool -l "$lib" | grep -q "minos 15.0" || { echo "ERROR: $lib is not minos 15.0"; exit 1; }
+          done
+          otool -l build/Margin.app/Contents/MacOS/Margin | grep -q "minos 15.0" || { echo "ERROR: Margin is not minos 15.0"; exit 1; }
+          if otool -L build/Margin.app/Contents/MacOS/Margin build/Margin.app/Contents/Frameworks/*.dylib | grep -q "/opt/homebrew"; then
+            echo "ERROR: Found /opt/homebrew reference in release bundle"
+            exit 1
+          fi
           echo "DMG_PATH=${DMG_PATH}" >> "$GITHUB_ENV"
 
       - name: Notarize and staple DMG with Apple
