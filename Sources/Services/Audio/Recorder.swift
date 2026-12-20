@@ -237,7 +237,9 @@ final class Recorder: @unchecked Sendable {
     private var tapEngine: ProcessTapEngine?
     private var isSessionActiveOnControlQueue = false
     private var isSleepSuspendedOnControlQueue = false
+    private var isManuallyPausedOnControlQueue = false
     private var sleepSuspendUptime: Double = 0
+    private var manualPauseStartUptime: Double = 0
     private var wakeResumeWorkItem: DispatchWorkItem?
 
     // Writer-queue state (accessed exclusively on `writerQueue`)
@@ -320,26 +322,51 @@ final class Recorder: @unchecked Sendable {
         AudioTrackWriter.recoverInterruptedRecordings(in: meetingsLibrary)
     }
 
-    // MARK: - Async Start APIs (off MainActor)
+    // MARK: - Async Start, Pause & Resume APIs (off MainActor)
 
-    func startMicrophone(_ deviceUID: String?) async throws {
-        try await startCapture(micUID: deviceUID, tapTarget: nil)
+    @discardableResult
+    func startMicrophone(_ deviceUID: String?, append: Bool = false) async throws -> Double {
+        try await startCapture(micUID: deviceUID, tapTarget: nil, append: append)
     }
 
-    func startSystemAudio(microphone deviceUID: String?) async throws {
-        try await startCapture(micUID: deviceUID, tapTarget: .globalSystem)
+    @discardableResult
+    func startSystemAudio(microphone deviceUID: String?, append: Bool = false) async throws -> Double {
+        try await startCapture(micUID: deviceUID, tapTarget: .globalSystem, append: append)
     }
 
-    func startAppAudio(pid: pid_t, bundleID: String, microphone deviceUID: String?) async throws {
-        try await startCapture(micUID: deviceUID, tapTarget: .specificApp(pid: pid, bundleID: bundleID))
+    @discardableResult
+    func startAppAudio(pid: pid_t, bundleID: String, microphone deviceUID: String?, append: Bool = false) async throws -> Double {
+        try await startCapture(micUID: deviceUID, tapTarget: .specificApp(pid: pid, bundleID: bundleID), append: append)
     }
 
-    private func startCapture(micUID: String?, tapTarget: TapTarget?) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+    /// Manually pauses capture (e.g. for a coffee break): stops HAL IOProcs, drains buffers,
+    /// and `fsync`s the open CAF files so zero CPU/mic/disk is used while paused.
+    func pause() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                self.pauseSync()
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Resumes a manually paused session cleanly into the same open CAF files without inserting
+    /// dead silence for the break duration.
+    func resume() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                self.resumeSync()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func startCapture(micUID: String?, tapTarget: TapTarget?, append: Bool) async throws -> Double {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Double, Error>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    try self.startSync(micUID: micUID, tapTarget: tapTarget)
-                    continuation.resume()
+                    let existingDuration = try self.startSync(micUID: micUID, tapTarget: tapTarget, append: append)
+                    continuation.resume(returning: existingDuration)
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -347,17 +374,28 @@ final class Recorder: @unchecked Sendable {
         }
     }
 
-    private func startSync(micUID: String?, tapTarget: TapTarget?) throws {
+    private func startSync(micUID: String?, tapTarget: TapTarget?, append: Bool) throws -> Double {
         let startUptime = CoreAudioHAL.monotonicUptime()
         let hasCallTrack = (tapTarget != nil)
+
+        // If continuing an interrupted recording, repair any unfinalized CAF header first
+        if append, FileManager.default.fileExists(atPath: RecordingJournal.url(in: directory).path) {
+            _ = AudioTrackWriter.recoverUnfinalizedRecording(in: directory)
+        }
+
+        let existingMicFrames = append ? AudioTrackWriter.existingFrameCount(at: micWriter.url) : 0
+        let existingCallFrames = (append && hasCallTrack) ? AudioTrackWriter.existingFrameCount(at: callWriter.url) : 0
+        let baseFrames = append ? max(existingMicFrames, existingCallFrames) : 0
+        let existingDuration = Double(baseFrames) / AudioTrackWriter.diskSampleRate
+        let effectiveStartUptime = max(0.001, startUptime - existingDuration)
 
         // 1. Write crash-recovery SessionJournal.json before opening CAF tracks
         try RecordingJournal(state: "recording", startedAt: Date()).write(to: directory)
 
-        // 2. Open CAF tracks synchronously on writerQueue so both share exact t = 0
+        // 2. Open CAF tracks synchronously on writerQueue so both share exact t = 0 (or exact resume frame)
         do {
             try writerQueue.sync {
-                self.recordingStartUptime = startUptime
+                self.recordingStartUptime = effectiveStartUptime
                 self.capturesCallTrack = hasCallTrack
                 self.accepting = true
                 self.lastMicRMS = 0
@@ -375,9 +413,16 @@ final class Recorder: @unchecked Sendable {
                 self.micHealthMonitor.start(at: startUptime)
                 self.refreshMuteAndPermissionState(now: startUptime, force: true)
 
-                try self.micWriter.open(recordingStartUptime: startUptime)
-                if hasCallTrack {
-                    try self.callWriter.open(recordingStartUptime: startUptime)
+                if append && baseFrames > 0 {
+                    try self.micWriter.openForAppend(recordingStartUptime: effectiveStartUptime, alignToFrames: baseFrames)
+                    if hasCallTrack {
+                        try self.callWriter.openForAppend(recordingStartUptime: effectiveStartUptime, alignToFrames: baseFrames)
+                    }
+                } else {
+                    try self.micWriter.open(recordingStartUptime: startUptime)
+                    if hasCallTrack {
+                        try self.callWriter.open(recordingStartUptime: startUptime)
+                    }
                 }
                 self.startDrainTimerOnWriterQueue()
             }
@@ -433,6 +478,8 @@ final class Recorder: @unchecked Sendable {
                 self.micEngine = mic
                 self.isSessionActiveOnControlQueue = true
                 self.isSleepSuspendedOnControlQueue = false
+                self.isManuallyPausedOnControlQueue = false
+                self.manualPauseStartUptime = 0
             }
         } catch {
             cleanupOnStartFailure()
@@ -484,6 +531,67 @@ final class Recorder: @unchecked Sendable {
         writerQueue.async { [weak self] in
             self?.emitTelemetry(force: true)
         }
+        return existingDuration
+    }
+
+    private func pauseSync() {
+        runSyncOnControlQueue {
+            guard isSessionActiveOnControlQueue, !isManuallyPausedOnControlQueue else { return }
+            isManuallyPausedOnControlQueue = true
+            wakeResumeWorkItem?.cancel()
+            wakeResumeWorkItem = nil
+            manualPauseStartUptime = CoreAudioHAL.monotonicUptime()
+
+            AppLog.audio.notice("Recording manually paused; suspending HAL IOProcs and syncing CAF tracks")
+            if !isSleepSuspendedOnControlQueue {
+                tapEngine?.suspendForSleepOnControlQueue()
+                micEngine?.suspendForSleepOnControlQueue()
+            }
+
+            writerQueue.sync {
+                guard accepting else { return }
+                drainMicRing()
+                if capturesCallTrack {
+                    drainCallRing()
+                }
+                micWriter.syncToDisk()
+                if capturesCallTrack {
+                    callWriter.syncToDisk()
+                }
+                micHealthMonitor.isSuspendedForSleep = true
+                emitTelemetry(force: true)
+            }
+        }
+    }
+
+    private func resumeSync() {
+        runSyncOnControlQueue {
+            guard isSessionActiveOnControlQueue, isManuallyPausedOnControlQueue else { return }
+            isManuallyPausedOnControlQueue = false
+            let resumeUptime = CoreAudioHAL.monotonicUptime()
+            let pausedDuration = manualPauseStartUptime > 0 ? max(0, resumeUptime - manualPauseStartUptime) : 0
+            manualPauseStartUptime = 0
+            isSleepSuspendedOnControlQueue = false
+            sleepSuspendUptime = 0
+
+            writerQueue.sync {
+                guard accepting else { return }
+                recordingStartUptime += pausedDuration
+                micWriter.adjustForSuspendedDuration(pausedDuration)
+                if capturesCallTrack {
+                    callWriter.adjustForSuspendedDuration(pausedDuration)
+                }
+                callRateGuard.reset()
+                micHealthMonitor.isSuspendedForSleep = false
+                micHealthMonitor.resetGraceAfterRouteOrWake(at: resumeUptime)
+                refreshMuteAndPermissionState(now: resumeUptime, force: true)
+                emitTelemetry(force: true)
+            }
+
+            AppLog.audio.notice("Resuming manually paused recording after \(pausedDuration, format: .fixed(precision: 1), privacy: .public)s break")
+            micEngine?.resumeAfterWakeOnControlQueue()
+            tapEngine?.resumeAfterWakeOnControlQueue()
+        }
     }
 
     private func cleanupOnStartFailure() {
@@ -491,6 +599,8 @@ final class Recorder: @unchecked Sendable {
         runSyncOnControlQueue {
             isSessionActiveOnControlQueue = false
             isSleepSuspendedOnControlQueue = false
+            isManuallyPausedOnControlQueue = false
+            manualPauseStartUptime = 0
             wakeResumeWorkItem?.cancel()
             wakeResumeWorkItem = nil
             tapEngine?.stopOnControlQueue()
@@ -528,6 +638,8 @@ final class Recorder: @unchecked Sendable {
         runSyncOnControlQueue {
             isSessionActiveOnControlQueue = false
             isSleepSuspendedOnControlQueue = false
+            isManuallyPausedOnControlQueue = false
+            manualPauseStartUptime = 0
             wakeResumeWorkItem?.cancel()
             wakeResumeWorkItem = nil
             tapEngine?.stopOnControlQueue()
@@ -628,7 +740,7 @@ final class Recorder: @unchecked Sendable {
 
     private func handleSystemWillSleep() {
         runSyncOnControlQueue {
-            guard isSessionActiveOnControlQueue, !isSleepSuspendedOnControlQueue else { return }
+            guard isSessionActiveOnControlQueue, !isSleepSuspendedOnControlQueue, !isManuallyPausedOnControlQueue else { return }
             isSleepSuspendedOnControlQueue = true
             wakeResumeWorkItem?.cancel()
             wakeResumeWorkItem = nil
@@ -661,7 +773,7 @@ final class Recorder: @unchecked Sendable {
             AppLog.audio.notice("System woke from sleep; waiting 1.0s for USB/Bluetooth audio re-enumeration")
 
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.isSessionActiveOnControlQueue, self.isSleepSuspendedOnControlQueue else { return }
+                guard let self, self.isSessionActiveOnControlQueue, self.isSleepSuspendedOnControlQueue, !self.isManuallyPausedOnControlQueue else { return }
                 self.isSleepSuspendedOnControlQueue = false
                 let resumeUptime = CoreAudioHAL.monotonicUptime()
                 let suspendedDuration = self.sleepSuspendUptime > 0 ? max(0, resumeUptime - self.sleepSuspendUptime) : 0

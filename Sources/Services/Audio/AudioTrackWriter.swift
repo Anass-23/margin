@@ -426,6 +426,122 @@ final class AudioTrackWriter {
         self.hasFedLiveConverter = false
 
         // Pre-allocate scratch buffers for standard 48 kHz capture so even chunk #1 allocates 0 buffers
+        configureInitialScratchBuffers()
+    }
+
+    /// Returns the number of valid 48 kHz mono Float32 PCM frames already persisted in `fileURL`,
+    /// or `0` if the file does not exist or does not have a valid 68-byte Margin CAF header.
+    static func existingFrameCount(at fileURL: URL) -> Int64 {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return 0 }
+        let checkFD = fileURL.path.withCString { Darwin.open($0, O_RDONLY) }
+        guard checkFD >= 0 else { return 0 }
+        defer { Darwin.close(checkFD) }
+
+        var st = Darwin.stat()
+        guard Darwin.fstat(checkFD, &st) == 0 else { return 0 }
+        let fileSize = Int64(st.st_size)
+        guard fileSize > Int64(cafHeaderBytes) else { return 0 }
+
+        var headerBuf = [UInt8](repeating: 0, count: cafHeaderBytes)
+        let headerRead = headerBuf.withUnsafeMutableBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return 0 }
+            return Darwin.pread(checkFD, base, cafHeaderBytes, 0)
+        }
+        guard headerRead == cafHeaderBytes,
+              headerBuf[0] == 0x63, headerBuf[1] == 0x61, headerBuf[2] == 0x66, headerBuf[3] == 0x66,
+              headerBuf[52] == 0x64, headerBuf[53] == 0x61, headerBuf[54] == 0x74, headerBuf[55] == 0x61 else {
+            return 0
+        }
+        let alignedPCMBytes = ((fileSize - Int64(cafHeaderBytes)) / 4) * 4
+        return alignedPCMBytes / 4
+    }
+
+    /// Opens an existing finalized (or crash-repaired) `.caf` file for seamless continuation,
+    /// resetting `mChunkSize = -1` while open and seeking straight to EOF. If the file does not
+    /// exist yet, creates a new `.caf` and optionally pads `alignToFrames` of silence so dual tracks stay aligned.
+    @discardableResult
+    func openForAppend(recordingStartUptime: Double, alignToFrames targetFrames: Int64 = 0) throws -> Int64 {
+        guard fd < 0 else { return writtenDiskFrames }
+
+        let existingFrames = Self.existingFrameCount(at: url)
+        guard existingFrames > 0 else {
+            try open(recordingStartUptime: recordingStartUptime)
+            if targetFrames > 0 {
+                try padSilence(diskFrames: Int(targetFrames), includeLiveFeed: false)
+            }
+            return writtenDiskFrames
+        }
+
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        if let freeBytes = diskSpaceProvider(dir) {
+            if freeBytes < Self.criticalDiskStopThresholdBytes {
+                throw AudioCaptureError.diskFull
+            } else if freeBytes < Self.lowDiskWarningThresholdBytes {
+                onLowDiskWarning?("Low disk space (<1 GB remaining)")
+            } else {
+                onLowDiskWarning?(nil)
+            }
+        }
+
+        let openedFD = url.path.withCString { cPath in
+            Darwin.open(cPath, O_RDWR)
+        }
+        guard openedFD >= 0 else {
+            let err = errno
+            if err == ENOSPC { throw AudioCaptureError.diskFull }
+            throw AudioCaptureError.interrupted("Could not reopen \(trackName) audio file (errno \(err)).")
+        }
+
+        let alignedPCMBytes = UInt64(existingFrames) * 4
+        let expectedEndOffset = off_t(Self.cafHeaderBytes) + off_t(alignedPCMBytes)
+        _ = Darwin.ftruncate(openedFD, expectedEndOffset)
+
+        // Mark `mChunkSize = -1` while streaming so crash recovery repairs cleanly if power is lost again
+        var streamingSentinelBig = Int64(-1).bigEndian
+        do {
+            try withUnsafeBytes(of: &streamingSentinelBig) { raw in
+                guard let base = raw.baseAddress else { return }
+                try Self.pwriteAll(fd: openedFD, base: base, byteCount: raw.count, offset: Self.dataChunkSizeOffset)
+            }
+        } catch {
+            Darwin.close(openedFD)
+            throw error
+        }
+
+        let seekResult = Darwin.lseek(openedFD, expectedEndOffset, SEEK_SET)
+        guard seekResult == expectedEndOffset else {
+            let err = errno
+            Darwin.close(openedFD)
+            throw AudioCaptureError.interrupted("Could not seek \(trackName) audio file (errno \(err)).")
+        }
+        _ = Darwin.fsync(openedFD)
+
+        self.fd = openedFD
+        self.isFinalized = false
+        self.recordingStartUptime = recordingStartUptime
+        self.lastFsyncUptime = CoreAudioHAL.monotonicUptime()
+        self.fsyncCount = 1
+        self.totalPCMBytes = alignedPCMBytes
+        self.writtenDiskFrames = existingFrames
+        self.writtenLiveFrames = 0
+        self.nonZeroFrameCount = existingFrames
+        self.peakLevelObserved = 0
+        self.lastChunkPeak = 0
+        self.steadyStateBufferAllocations = 0
+        self.hasProcessedFirstChunk = false
+        self.hasFedDiskConverter = false
+        self.hasFedLiveConverter = false
+        configureInitialScratchBuffers()
+
+        if targetFrames > existingFrames {
+            try padSilence(diskFrames: Int(targetFrames - existingFrames), includeLiveFeed: false)
+        }
+        return writtenDiskFrames
+    }
+
+    private func configureInitialScratchBuffers() {
         self.inputFormat = diskFormat
         self.resampleInputRate = Self.diskSampleRate
         self.resampleInputBuffer = AVAudioPCMBuffer(pcmFormat: diskFormat, frameCapacity: Self.defaultScratchCapacity)
@@ -787,7 +903,7 @@ final class AudioTrackWriter {
 
     // MARK: - POSIX Disk Writes, Silence Padding & Emergency Finalize
 
-    private func padSilence(diskFrames: Int) throws {
+    private func padSilence(diskFrames: Int, includeLiveFeed: Bool = true) throws {
         guard diskFrames > 0 else { return }
         var remaining = diskFrames
         let chunkLen = zeroChunk.count
@@ -799,7 +915,7 @@ final class AudioTrackWriter {
                 remaining -= n
             }
         }
-        if let liveFeed {
+        if includeLiveFeed, let liveFeed {
             let targetLive = Int64(Double(writtenDiskFrames) * (Self.liveSampleRate / Self.diskSampleRate))
             let liveGap = Int(max(0, targetLive - writtenLiveFrames))
             if liveGap > 0 {
