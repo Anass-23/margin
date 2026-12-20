@@ -186,7 +186,8 @@ if command -v SetFile >/dev/null 2>&1 && [ -f "${mount_point}/.VolumeIcon.icns" 
     SetFile -a C "$mount_point" 2>/dev/null || true
 fi
 
-osascript <<APPLESCRIPT
+if [ "${CI:-}" != "true" ]; then
+osascript <<APPLESCRIPT || echo "Note: Finder layout styling skipped."
 tell application "Finder"
     tell disk "${VOL_NAME}"
         open
@@ -209,6 +210,9 @@ tell application "Finder"
     end tell
 end tell
 APPLESCRIPT
+else
+    echo "Headless CI detected: skipping Finder AppleScript layout."
+fi
 
 sync
 hdiutil detach "$device" >/dev/null
