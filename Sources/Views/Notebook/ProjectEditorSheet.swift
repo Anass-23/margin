@@ -96,17 +96,20 @@ extension Project {
     }
 }
 
-/// Native macOS sheet to create or customize a project's Name, Color, and Icon.
+/// Native macOS sheet to create or customize a project's Name, Description, Color, Icon, and Vocabulary.
 struct ProjectEditorSheet: View {
     let title: String
     let confirmTitle: String
     @State private var name: String
+    @State private var projectDescription: String
     @State private var selectedColorID: String?
     @State private var selectedIcon: String?
+    @State private var vocabulary: [String]
+    @State private var vocabularyDraft = ""
     @State private var showIconPicker = false
 
     let onCancel: () -> Void
-    let onSave: (String, String?, String?) -> Void
+    let onSave: (String, String, String?, String?, [String]) -> Void
 
     private static let availableIcons: [String] = [
         "folder.fill", "briefcase.fill", "rocket.fill", "lightbulb.fill",
@@ -119,16 +122,20 @@ struct ProjectEditorSheet: View {
         title: String,
         confirmTitle: String,
         initialName: String = "",
+        initialDescription: String = "",
         initialColorID: String? = nil,
         initialIcon: String? = nil,
+        initialVocabulary: [String] = [],
         onCancel: @escaping () -> Void,
-        onSave: @escaping (String, String?, String?) -> Void
+        onSave: @escaping (String, String, String?, String?, [String]) -> Void
     ) {
         self.title = title
         self.confirmTitle = confirmTitle
         _name = State(initialValue: initialName)
+        _projectDescription = State(initialValue: initialDescription)
         _selectedColorID = State(initialValue: initialColorID)
         _selectedIcon = State(initialValue: initialIcon)
+        _vocabulary = State(initialValue: VocabularyPromptBuilder.deduplicate(initialVocabulary))
         self.onCancel = onCancel
         self.onSave = onSave
     }
@@ -145,111 +152,56 @@ struct ProjectEditorSheet: View {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private func saveProject() {
+        let merged = VocabularyPromptBuilder.deduplicate(
+            vocabulary + VocabularyPromptBuilder.parse(vocabularyDraft)
+        )
+        onSave(name, projectDescription, selectedColorID, selectedIcon, merged)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(title)
-                .font(.system(size: 17, weight: .semibold))
-                .tracking(-0.2)
-
-            // Name row
-            HStack(spacing: 12) {
-                Text("Name:")
-                    .font(.system(size: 13, weight: .medium))
+            // Header
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .tracking(-0.2)
+                    .foregroundStyle(Theme.ink)
+                Text("Organize related meetings and share context with Whisper and Ollama.")
+                    .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
-                    .frame(width: 48, alignment: .trailing)
-
-                TextField("Project name", text: $name)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8.5)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1))
-                    .onSubmit {
-                        if canSubmit {
-                            onSave(name, selectedColorID, selectedIcon)
-                        }
-                    }
             }
 
-            // Color + Icon row
-            HStack(alignment: .center, spacing: 18) {
-                // Color dots (2 rows of 6 + clean default toggle)
-                HStack(alignment: .top, spacing: 12) {
-                    Text("Color:")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 48, alignment: .trailing)
-                        .padding(.top, 2)
-
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack(spacing: 9) {
-                            ForEach(ProjectColorOption.row1) { option in
-                                colorDot(option)
-                            }
-                        }
-                        HStack(spacing: 9) {
-                            ForEach(ProjectColorOption.row2) { option in
-                                colorDot(option)
-                            }
-                        }
-
-                        HStack(spacing: 10) {
-                            ColorPicker(
-                                selection: Binding(
-                                    get: { ProjectColorOption.resolve(selectedColorID) ?? Theme.crimson },
-                                    set: { newColor in
-                                        selectedColorID = ProjectColorOption.hexString(from: newColor)
-                                    }
-                                ),
-                                supportsOpacity: false
-                            ) {
-                                Text("Custom color")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(Theme.muted)
-                            }
-                            .fixedSize()
-
-                            if selectedColorID != nil {
-                                Button {
-                                    selectedColorID = nil
-                                } label: {
-                                    Text("Reset")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(Theme.subtle)
-                                }
-                                .buttonStyle(.plain)
-                                .fixedSize()
-                            }
-                        }
-                        .padding(.top, 2)
-                    }
-                }
-
-                Rectangle()
-                    .fill(Theme.border)
-                    .frame(width: 1, height: 54)
-
-                // Icon selector badge
-                HStack(spacing: 10) {
-                    Text("Icon:")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-
+            // Unified Identity Card: Icon badge + Name + Color strip
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
                     Button {
                         showIconPicker.toggle()
                     } label: {
-                        ZStack {
-                            Circle()
-                                .fill(selectedColorID != nil ? activeTint.opacity(0.18) : Theme.surface)
-                                .frame(width: 44, height: 44)
+                        ZStack(alignment: .bottomTrailing) {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(selectedColorID != nil ? activeTint.opacity(0.16) : Theme.card)
+                                .frame(width: 46, height: 46)
                                 .overlay(
-                                    Circle()
-                                        .stroke(selectedColorID != nil ? activeTint.opacity(0.4) : Theme.borderStrong, lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(selectedColorID != nil ? activeTint.opacity(0.38) : Theme.borderStrong, lineWidth: 1)
                                 )
-                            Image(systemName: previewIconName)
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(selectedColorID != nil ? activeTint : Theme.ink)
+                                .overlay {
+                                    Image(systemName: previewIconName)
+                                        .font(.system(size: 18, weight: .medium))
+                                        .foregroundStyle(selectedColorID != nil ? activeTint : Theme.ink)
+                                }
+
+                            Circle()
+                                .fill(Theme.card)
+                                .frame(width: 16, height: 16)
+                                .overlay(Circle().stroke(Theme.borderStrong, lineWidth: 0.75))
+                                .overlay {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                .offset(x: 3, y: 3)
                         }
                     }
                     .buttonStyle(.plain)
@@ -279,25 +231,158 @@ struct ProjectEditorSheet: View {
                         .padding(10)
                         .background(Theme.card)
                     }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Project name")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+
+                        TextField("e.g. Core Architecture, Product Launch", text: $name)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14, weight: .medium))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                    .stroke(Theme.borderStrong, lineWidth: 1)
+                            )
+                            .onSubmit {
+                                if canSubmit {
+                                    saveProject()
+                                }
+                            }
+                    }
+                }
+
+                Divider()
+                    .overlay(Theme.border)
+
+                // Single tidy color row + custom picker
+                HStack(spacing: 8) {
+                    HStack(spacing: 7) {
+                        ForEach(ProjectColorOption.allCases) { option in
+                            colorDot(option)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    ColorPicker(
+                        selection: Binding(
+                            get: { ProjectColorOption.resolve(selectedColorID) ?? Theme.crimson },
+                            set: { newColor in
+                                selectedColorID = ProjectColorOption.hexString(from: newColor)
+                            }
+                        ),
+                        supportsOpacity: false
+                    ) {
+                        EmptyView()
+                    }
+                    .labelsHidden()
+                    .help("Pick a custom color")
+                    .accessibilityLabel("Custom project color")
+
+                    if selectedColorID != nil {
+                        Button("Reset") {
+                            selectedColorID = nil
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.subtle)
+                    }
                 }
             }
+            .padding(14)
+            .background(Theme.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Theme.border, lineWidth: 1)
+            )
 
+            // Optional Project Description
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("Description")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text("Optional")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.subtle)
+                }
+
+                TextField(
+                    "What is this project about? (goals, product area, or team)",
+                    text: $projectDescription,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .lineLimit(2...4)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .stroke(Theme.borderStrong, lineWidth: 1)
+                )
+
+                Text("Shared with Ollama so summaries, follow-up emails, and Ask Margin understand this project's background.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Vocabulary & Acronyms
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("Vocabulary & acronyms")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    if !vocabulary.isEmpty {
+                        Text("\(vocabulary.count)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Theme.surface, in: Capsule())
+                    } else {
+                        Text("Optional")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Theme.subtle)
+                    }
+                }
+
+                Text("Add internal product names, acronyms, system names, or teammate names that Whisper might mishear. Applied automatically to transcription and summaries for every meeting in this project.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VocabularyChipsEditor(
+                    terms: $vocabulary,
+                    draft: $vocabularyDraft,
+                    placeholder: "e.g. CoreAudio, whisper.cpp, TSan, Ollama"
+                )
+                .padding(.top, 2)
+            }
+
+            // Footer
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel", action: onCancel)
                     .buttonStyle(SoftPillStyle())
                     .keyboardShortcut(.cancelAction)
                 Button(confirmTitle) {
-                    onSave(name, selectedColorID, selectedIcon)
+                    saveProject()
                 }
                 .buttonStyle(ObsidianPillStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canSubmit)
             }
-            .padding(.top, 2)
+            .padding(.top, 4)
         }
         .padding(22)
-        .frame(width: 430)
+        .frame(width: 500)
         .background(Theme.card)
     }
 
@@ -309,12 +394,12 @@ struct ProjectEditorSheet: View {
             ZStack {
                 Circle()
                     .fill(option.color)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 19, height: 19)
                 if isSelected {
                     Circle()
                         .fill(.white)
-                        .frame(width: 7.5, height: 7.5)
-                        .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
                 }
             }
             .contentShape(Circle())

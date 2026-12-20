@@ -1000,8 +1000,15 @@ struct NotebookWindow: View {
             title: "New project",
             confirmTitle: "Create",
             onCancel: { adding = false },
-            onSave: { name, colorID, icon in
-                store.createProject(name, assign: false, colorID: colorID, icon: icon)
+            onSave: { name, description, colorID, icon, vocabulary in
+                store.createProject(
+                    name,
+                    assign: false,
+                    projectDescription: description,
+                    colorID: colorID,
+                    icon: icon,
+                    vocabulary: vocabulary
+                )
                 adding = false
             }
         )
@@ -1012,11 +1019,20 @@ struct NotebookWindow: View {
             title: "Edit project",
             confirmTitle: "Save",
             initialName: project.name,
+            initialDescription: project.projectDescription,
             initialColorID: project.colorID,
             initialIcon: project.icon,
+            initialVocabulary: project.vocabulary,
             onCancel: { renamingProject = nil },
-            onSave: { name, colorID, icon in
-                store.updateProject(project, name: name, colorID: colorID, icon: icon)
+            onSave: { name, description, colorID, icon, vocabulary in
+                store.updateProject(
+                    project,
+                    name: name,
+                    projectDescription: description,
+                    colorID: colorID,
+                    icon: icon,
+                    vocabulary: vocabulary
+                )
                 renamingProject = nil
             }
         )
