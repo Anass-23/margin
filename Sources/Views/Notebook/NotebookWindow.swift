@@ -445,6 +445,23 @@ struct NotebookWindow: View {
         } else if !showUsage {
             // Apple HIG: joined Liquid Glass toolbar pill holds uniform icon-only actions
             ToolbarItemGroup(placement: .primaryAction) {
+                if !store.isViewingActiveRecording {
+                    Button { showViewSwitcher.toggle() } label: {
+                        Image(systemName: "rectangle.stack")
+                    }
+                    .help("Templates & regenerate (\(store.activeTemplateName))")
+                    .accessibilityLabel("Summary templates")
+                    .accessibilityValue(store.activeTemplateName)
+                    .popover(isPresented: $showViewSwitcher, arrowEdge: .bottom) {
+                        DocumentViewPopover(
+                            store: store,
+                            isPresented: $showViewSwitcher,
+                            showingNewTemplate: $showNewTemplateSheet
+                        )
+                        .preferredColorScheme(appearance.colorScheme)
+                    }
+                }
+
                 Button { showShareMenu.toggle() } label: {
                     Image(systemName: copiedFeedback ? "checkmark" : "square.and.arrow.up")
                 }
@@ -497,108 +514,65 @@ struct NotebookWindow: View {
 
     @ToolbarContentBuilder
     private var principalToolbarItem: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            // Let macOS 26 wrap the center title + view switcher in a native Liquid Glass toolbar pill,
-            // matching Share/··· and Ask Margin in height, refraction, and legibility over scrolling content.
-            ToolbarItem(placement: .principal) {
-                principalToolbarContent
+        if showChat {
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .principal) {
+                    chatBackToolbarContent
+                }
+            } else {
+                ToolbarItem(placement: .principal) {
+                    chatBackToolbarContent
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.07), radius: 8, y: 2)
+                }
             }
-        } else {
+        } else if !store.isViewingActiveRecording {
             ToolbarItem(placement: .principal) {
-                principalToolbarContent
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 3)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.07), radius: 8, y: 2)
+                Picker("Document view", selection: $store.viewMode) {
+                    ForEach(MeetingViewMode.allCases) { mode in
+                        Image(systemName: mode.icon)
+                            .help("\(mode.rawValue) (\(mode.shortcutLabel))")
+                            .accessibilityLabel(mode.rawValue)
+                            .tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help("Switch meeting view (⌘1–⌘5)")
             }
         }
     }
 
-    @ViewBuilder
-    private var principalToolbarContent: some View {
-        if showChat {
-            HStack(spacing: 9) {
-                Button { showChat = false } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").font(.system(size: 10.5, weight: .semibold))
-                        Text("Back to note").font(.system(size: 12, weight: .medium))
-                    }
-                    .foregroundStyle(Theme.ink)
-                    .contentShape(Rectangle())
+    private var chatBackToolbarContent: some View {
+        HStack(spacing: 9) {
+            Button { showChat = false } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left").font(.system(size: 10.5, weight: .semibold))
+                    Text("Back to note").font(.system(size: 12, weight: .medium))
                 }
-                .buttonStyle(.plain)
-
-                if let currentTitle = store.folder.map(store.title) ?? (store.draft.title.isEmpty ? nil : store.draft.title) {
-                    Rectangle()
-                        .fill(Theme.borderStrong)
-                        .frame(width: 1, height: 13)
-
-                    Text(currentTitle)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 220)
-                }
+                .foregroundStyle(Theme.ink)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 2)
-        } else {
-            HStack(spacing: 9) {
-                Text(toolbarMeetingTitle)
+            .buttonStyle(.plain)
+
+            if let currentTitle = store.folder.map(store.title) ?? (store.draft.title.isEmpty ? nil : store.draft.title) {
+                Rectangle()
+                    .fill(Theme.borderStrong)
+                    .frame(width: 1, height: 13)
+
+                Text(currentTitle)
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Theme.ink.opacity(0.80))
+                    .foregroundStyle(Theme.muted)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 220)
-
-                if !store.isViewingActiveRecording {
-                    Button {
-                        showViewSwitcher.toggle()
-                    } label: {
-                        let modeAccent = store.viewMode.accentColor
-                        HStack(spacing: 5.5) {
-                            Image(systemName: store.viewMode.icon)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(modeAccent)
-                            Text(store.viewMode.rawValue)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Theme.ink)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(Theme.subtle)
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(
-                            showViewSwitcher ? modeAccent.opacity(0.18) : modeAccent.opacity(0.11),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(showViewSwitcher ? modeAccent.opacity(0.45) : modeAccent.opacity(0.22), lineWidth: 0.75)
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .help("Switch meeting view or template (⌘1–⌘5)")
-                    .accessibilityLabel("Document view")
-                    .accessibilityValue(store.viewMode.rawValue)
-                    .popover(isPresented: $showViewSwitcher, arrowEdge: .bottom) {
-                        DocumentViewPopover(
-                            store: store,
-                            isPresented: $showViewSwitcher,
-                            showingNewTemplate: $showNewTemplateSheet
-                        )
-                        .preferredColorScheme(appearance.colorScheme)
-                    }
-                }
             }
-            .padding(.leading, 10)
-            .padding(.trailing, store.isViewingActiveRecording ? 10 : 5)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 2)
     }
 
     // MARK: - Main Canvas

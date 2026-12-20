@@ -220,37 +220,14 @@ struct AudioInputPopover: View {
                 }
             }
 
-            // Microphone selector (CoreAudio HAL devices — instant live updates on Bluetooth/USB plug-in)
+            // Microphone selector (CoreAudio HAL devices, instant live updates on Bluetooth/USB plug-in)
             VStack(alignment: .leading, spacing: 6) {
                 Text("MICROPHONE")
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(0.6)
                     .foregroundStyle(Theme.subtle)
 
-                ScrollView(showsIndicators: true) {
-                    VStack(spacing: 2) {
-                        micRow(
-                            id: "",
-                            name: "System default",
-                            subtitle: defaultMicName,
-                            isBluetooth: false,
-                            sampleRate: nil
-                        )
-                        ForEach(session.inputDevices) { device in
-                            micRow(
-                                id: device.uid,
-                                name: device.name,
-                                subtitle: nil,
-                                isBluetooth: device.isBluetooth,
-                                sampleRate: device.sampleRate
-                            )
-                        }
-                    }
-                    .padding(4)
-                }
-                .frame(maxHeight: 148)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.border, lineWidth: 1))
+                MicrophoneDeviceList(session: session, maxHeight: 148)
             }
 
             if session.captureMode != .micOnly {
@@ -281,9 +258,56 @@ struct AudioInputPopover: View {
             }
         }
     }
+}
 
-    private var defaultMicName: String? {
-        session.defaultInputName
+/// Shared CoreAudio HAL microphone device list used in both the audio dock popover and Settings -> Audio & Privacy.
+struct MicrophoneDeviceList: View {
+    @Bindable var session: RecordingSession
+    var maxHeight: CGFloat? = nil
+    var embedded: Bool = false
+
+    var body: some View {
+        Group {
+            if let maxHeight {
+                ScrollView(showsIndicators: true) {
+                    deviceRows
+                        .padding(4)
+                }
+                .frame(maxHeight: maxHeight)
+            } else {
+                deviceRows
+                    .padding(6)
+            }
+        }
+        .background(embedded ? Color.clear : Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .stroke(embedded ? Color.clear : Theme.border, lineWidth: 1)
+        )
+        .onAppear {
+            session.refreshDevices()
+        }
+    }
+
+    private var deviceRows: some View {
+        VStack(spacing: 2) {
+            micRow(
+                id: "",
+                name: "System default",
+                subtitle: session.defaultInputName,
+                isBluetooth: false,
+                sampleRate: nil
+            )
+            ForEach(session.inputDevices) { device in
+                micRow(
+                    id: device.uid,
+                    name: device.name,
+                    subtitle: nil,
+                    isBluetooth: device.isBluetooth,
+                    sampleRate: device.sampleRate
+                )
+            }
+        }
     }
 
     private func micRow(id: String, name: String, subtitle: String?, isBluetooth: Bool, sampleRate: Double?) -> some View {

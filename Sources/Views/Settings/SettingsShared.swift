@@ -687,31 +687,9 @@ struct SettingsAudioPane: View {
                 .padding(12)
             }
 
-            // Default Microphone
+            // Default Microphone (shared CoreAudio HAL list from AudioInputPopover)
             SettingsCard(title: "Microphone input") {
-                VStack(spacing: 0) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Preferred input device")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Theme.ink)
-                            Text(store.recording.defaultInputName.map { "System default: \($0)" } ?? "Automatically follows macOS default input")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Theme.muted)
-                        }
-                        Spacer()
-                        Picker("", selection: Bindable(store.recording).microphone) {
-                            Text("System Default").tag("")
-                            ForEach(store.recording.inputDevices) { dev in
-                                Text(dev.name).tag(dev.uid)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(maxWidth: 210)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
+                MicrophoneDeviceList(session: store.recording, embedded: true)
             }
 
             // macOS Permissions Health

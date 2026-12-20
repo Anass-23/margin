@@ -11,6 +11,7 @@ struct OnboardingSheet: View {
     @State private var showWhisperPicker = false
     @State private var showOllamaPicker = false
     @State private var settingUp = false
+    @State private var setupTask: Task<Void, Never>?
     @State private var statusText = ""
     @State private var errorText = ""
 
@@ -230,13 +231,22 @@ struct OnboardingSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
 
                     // Live download progress if active
-                    if settingUp || stats.whisperDownloadingID != nil || stats.pulling {
+                    if isDownloading {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
                                 Text(activeProgressLabel)
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                Button("Stop") {
+                                    cancelSetup()
+                                }
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Theme.recordRed)
+                                .buttonStyle(.plain)
+                                .help("Cancel active download")
                             }
                             if let p = activeProgressFraction {
                                 ProgressView(value: p).tint(Theme.live)
@@ -259,20 +269,19 @@ struct OnboardingSheet: View {
 
             // Footer actions
             HStack {
-                Button("Skip for now") {
+                Button(isDownloading ? "Continue in background" : "Skip for now") {
                     UserDefaults.standard.set(true, forKey: "hasCompletedSetup")
                     dismiss()
                 }
                 .buttonStyle(SoftPillStyle())
-                .disabled(settingUp)
 
                 Spacer()
 
                 Button(primaryActionLabel) {
-                    Task { await runSetup() }
+                    setupTask = Task { await runSetup() }
                 }
                 .buttonStyle(ObsidianPillStyle())
-                .disabled(settingUp)
+                .disabled(isDownloading)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
@@ -280,8 +289,25 @@ struct OnboardingSheet: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
         }
         .frame(minWidth: 520, idealWidth: 600, minHeight: 420, idealHeight: 660)
-        .interactiveDismissDisabled(settingUp)
         .task { await stats.refresh() }
+    }
+
+    private var isDownloading: Bool {
+        settingUp || stats.whisperDownloadingID != nil || stats.pulling
+    }
+
+    private func cancelSetup() {
+        setupTask?.cancel()
+        setupTask = nil
+        if stats.whisperDownloadingID != nil {
+            stats.cancelWhisperDownload()
+        }
+        if stats.pulling || stats.pullPaused {
+            stats.cancelOllamaDownload()
+        }
+        settingUp = false
+        statusText = ""
+        errorText = ""
     }
 
     private var primaryActionLabel: String {
@@ -337,8 +363,12 @@ struct OnboardingSheet: View {
 
             UserDefaults.standard.set(true, forKey: "hasCompletedSetup")
             dismiss()
+        } catch is CancellationError {
+            // User intentionally stopped the download
         } catch {
-            errorText = error.localizedDescription
+            if !Task.isCancelled {
+                errorText = error.localizedDescription
+            }
         }
     }
 

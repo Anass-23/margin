@@ -738,7 +738,7 @@ extension NotebookWindow {
             )
             .disabled(store.recording.isBusyTransitioning)
         } else {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button {
                     inputs.toggle()
                     store.recording.refreshDevices()
@@ -761,9 +761,10 @@ extension NotebookWindow {
                             .foregroundStyle(Theme.subtle)
                     }
                     .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Theme.surface, in: Capsule())
+                    .padding(.leading, 8)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 6)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Audio input")
@@ -773,32 +774,28 @@ extension NotebookWindow {
                         .preferredColorScheme(appearance.colorScheme)
                 }
 
-                if !store.draft.writing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
-                        Task { await store.process(withNotes: true) }
-                    } label: {
-                        Label("Summarize", systemImage: "bolt.fill")
-                    }
-                    .buttonStyle(AccentPillStyle(color: Theme.rose))
-                    .accessibilityLabel("Summarize notes")
-                }
+                Rectangle()
+                    .fill(Theme.border)
+                    .frame(width: 1, height: 16)
 
                 Button { Task { await store.startRecording() } } label: {
-                    HStack(spacing: 7) {
-                        Circle().fill(Theme.recordRed).frame(width: 8, height: 8)
+                    HStack(spacing: 6) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
                         Text("Record")
                     }
                 }
-                .buttonStyle(ObsidianPillStyle())
+                .buttonStyle(AccentPillStyle(color: Theme.recordRed))
                 .disabled(store.recording.captureMode == .appAndMic && store.recording.selection == nil && store.recording.detectedCall == nil)
                 .accessibilityLabel("Start recording")
                 .accessibilityHint("Shortcut Command Shift R")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
+            .padding(.leading, 6)
+            .padding(.trailing, 7)
+            .padding(.vertical, 6)
             .background(Theme.card, in: Capsule())
             .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 1))
-            .shadow(color: .black.opacity(0.14), radius: 18, y: 6)
+            .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
             .disabled(store.isBusy)
         }
     }

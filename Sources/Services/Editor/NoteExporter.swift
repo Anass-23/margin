@@ -65,7 +65,7 @@ enum NoteExporter {
             if !report.decisions.isEmpty {
                 lines.append("\n### Decisions\n")
                 for d in report.decisions {
-                    let ref = d.passage.flatMap { passages.indices.contains($0) ? " (`\(passages[$0].source) · \(passages[$0].stamp)`)" : nil } ?? ""
+                    let ref = includeTranscript ? (d.passage.flatMap { passages.indices.contains($0) ? " (`\(passages[$0].source) · \(passages[$0].stamp)`)" : nil } ?? "") : ""
                     let why = d.rationale.isEmpty ? "" : ": \(d.rationale)"
                     lines.append("- **[\(d.status.label)]** \(d.title)\(why)\(ref)")
                 }
@@ -78,7 +78,7 @@ enum NoteExporter {
                     if !a.owner.isEmpty { meta.append(a.owner) }
                     if !a.dueDate.isEmpty { meta.append("due \(a.dueDate)") }
                     let metaStr = meta.isEmpty ? "" : " _(\(meta.joined(separator: " · ")))_"
-                    let ref = a.passage.flatMap { passages.indices.contains($0) ? " (`\(passages[$0].source) · \(passages[$0].stamp)`)" : nil } ?? ""
+                    let ref = includeTranscript ? (a.passage.flatMap { passages.indices.contains($0) ? " (`\(passages[$0].source) · \(passages[$0].stamp)`)" : nil } ?? "") : ""
                     lines.append("- \(box) \(a.task)\(metaStr)\(ref)")
                 }
             }
