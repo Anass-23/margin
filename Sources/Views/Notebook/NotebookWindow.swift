@@ -115,7 +115,7 @@ struct NotebookWindow: View {
         guard !store.isBusy else { return }
         if store.recording.isRecording {
             Task { await store.stopRecording() }
-        } else if !store.hasAudio {
+        } else {
             let missingAppTarget = store.recording.captureMode == .appAndMic
                 && store.recording.selection == nil
                 && store.recording.detectedCall == nil
@@ -123,7 +123,11 @@ struct NotebookWindow: View {
                 inputs = true
                 return
             }
-            Task { await store.startRecording() }
+            if store.hasAudio {
+                Task { await store.continueRecording() }
+            } else {
+                Task { await store.startRecording() }
+            }
         }
     }
 
@@ -625,7 +629,11 @@ struct NotebookWindow: View {
                                     )
                                 }
                                 if store.isViewingActiveRecording {
-                                    MetaChip(icon: "waveform", text: "Recording", iconColor: Theme.recordRed)
+                                    MetaChip(
+                                        icon: store.recording.isPaused ? "pause.fill" : "waveform",
+                                        text: store.recording.isPaused ? "Paused · \(audioDockLabel)" : "Recording · \(audioDockLabel)",
+                                        iconColor: store.recording.isPaused ? .orange : Theme.recordRed
+                                    )
                                 } else if store.hasAudio {
                                     let durText = store.audioPlayer.duration > 0 ? store.audioPlayer.formattedDuration : "Audio"
                                     MetaChip(icon: "waveform", text: durText, iconColor: Theme.crimson)
@@ -690,7 +698,7 @@ struct NotebookWindow: View {
                     .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
                 }
 
-                if store.isViewingActiveRecording && store.viewMode != .transcript {
+                if store.isViewingActiveRecording && !store.recording.isPaused && store.viewMode != .transcript {
                     liveCaptionsOverlay
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -963,6 +971,15 @@ struct NotebookWindow: View {
                 NSWorkspace.shared.open(store.library)
             }
             if store.hasAudio {
+                MenuRow(
+                    icon: "mic.badge.plus",
+                    title: "Continue recording",
+                    iconColor: Theme.recordRed,
+                    disabled: store.processingAI || store.recording.isRecording || store.recording.isBusyTransitioning
+                ) {
+                    showNoteMenu = false
+                    Task { await store.continueRecording() }
+                }
                 MenuRow(
                     icon: "waveform.badge.magnifyingglass",
                     title: "Re-transcribe audio",

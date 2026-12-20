@@ -536,6 +536,55 @@ final class NoteStore {
         }
     }
 
+    func pauseRecording() async {
+        guard recording.isRecording, !recording.isPaused else { return }
+        await recording.pause()
+    }
+
+    func resumeRecording() async {
+        guard recording.isPaused else { return }
+        if recording.didChangeCaptureConfigWhilePaused,
+           let recFolder = recording.activeRecordingFolder {
+            // Mode, target app, or microphone changed while paused: cleanly finalize and reopen
+            // in append mode so the new capture configuration (e.g. Solo -> Meeting) aligns seamlessly.
+            await stopRecording()
+            if folder != recFolder {
+                select(recFolder)
+            }
+            await continueRecording()
+            return
+        }
+        await recording.resume()
+    }
+
+    func togglePauseRecording() async {
+        if recording.isPaused {
+            await resumeRecording()
+        } else if recording.isRecording {
+            await pauseRecording()
+        }
+    }
+
+    /// Reopens an existing finalized or crash-recovered meeting and appends new audio seamlessly.
+    func continueRecording() async {
+        guard !recording.isRecording, !recording.isBusyTransitioning, !processingAI,
+              let dir = folder, hasAudio(in: dir) else { return }
+        dismissRecoveredBanner()
+        audioPlayer.stop()
+        do {
+            _ = try save()
+            message = ""
+            try await recording.start(
+                in: dir,
+                initialPrompt: activeWhisperPrompt,
+                append: true,
+                existingPassages: passages
+            )
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
     func stopRecording(_ reason: String = "") async {
         guard recording.isRecording else { return }
         let (recFolder, issues, capturedLive) = await recording.stop(reason: reason)

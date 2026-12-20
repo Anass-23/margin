@@ -27,17 +27,42 @@ struct CommandPalette: View {
             },
             PaletteItem(
                 id: "cmd-record",
-                title: store.recording.isRecording ? "End recording" : "Start recording",
+                title: store.recording.isRecording
+                    ? "End recording"
+                    : (store.hasAudio ? "Continue recording" : "Start recording"),
                 section: "Commands",
-                kind: .command(icon: store.recording.isRecording ? "stop.circle" : "record.circle", shortcut: "⌘⇧R")
+                kind: .command(
+                    icon: store.recording.isRecording ? "stop.circle" : (store.hasAudio ? "mic.badge.plus" : "record.circle"),
+                    shortcut: "⌘⇧R"
+                )
             ) {
                 guard !store.isBusy else { return }
                 if store.recording.isRecording {
                     Task { await store.stopRecording() }
-                } else if !store.hasAudio {
+                } else if store.hasAudio {
+                    Task { await store.continueRecording() }
+                } else {
                     Task { await store.startRecording() }
                 }
             },
+        ]
+
+        if store.recording.isRecording {
+            commands.insert(
+                PaletteItem(
+                    id: "cmd-pause-resume",
+                    title: store.recording.isPaused ? "Resume recording" : "Pause recording",
+                    section: "Commands",
+                    kind: .command(icon: store.recording.isPaused ? "play.circle" : "pause.circle", shortcut: nil)
+                ) {
+                    guard !store.isBusy else { return }
+                    Task { await store.togglePauseRecording() }
+                },
+                at: 1
+            )
+        }
+
+        commands.append(contentsOf: [
             PaletteItem(id: "cmd-ollama", title: "Ollama setup & models", section: "Settings", kind: .ollama) {
                 onOpenSettings(.ollama)
             },
@@ -80,7 +105,7 @@ struct CommandPalette: View {
             PaletteItem(id: "cmd-export", title: "Export current note as Markdown", section: "Commands", kind: .command(icon: "square.and.arrow.up", shortcut: nil)) {
                 store.saveMarkdownExport()
             },
-        ]
+        ])
 
         if !q.isEmpty {
             commands = commands.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.section.localizedCaseInsensitiveContains(q) }
