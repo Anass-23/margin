@@ -227,6 +227,8 @@ enum ObservableStoreTests {
                     expect(mdWithoutTranscript.contains("## Meeting brief (Engineering)"))
                     expect(!mdWithoutTranscript.contains("## Transcript"), "Copy as Markdown must omit the transcript section")
                     expect(!mdWithoutTranscript.contains("**Microphone · 0:12**"), "Copy as Markdown must omit raw transcript passages")
+                    expect(!mdWithoutTranscript.contains("(`Microphone · 0:12`)"), "Copy as Markdown must omit inline passage timestamp citations")
+                    expect(!mdWithoutTranscript.contains("(`Call · 0:19`)"), "Copy as Markdown must omit inline action-item timestamp citations")
                 }
             }
 
