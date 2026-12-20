@@ -310,6 +310,66 @@ enum AudioTrackWriterTests {
                 expectClose(Double(readSamples[123]), Double(expectedSamples[123]), accuracy: 1e-6)
                 expectClose(Double(readSamples[47_999]), Double(expectedSamples[47_999]), accuracy: 1e-6)
             }
+
+            suite.test("Pause/Resume (coffee break) and openForAppend continue existing CAF seamlessly without injecting break silence") {
+                let dir = try makeTempDirectory(label: "resume-append")
+                defer { try? FileManager.default.removeItem(at: dir) }
+
+                let micURL = dir.appendingPathComponent("Microphone.caf")
+                let callURL = dir.appendingPathComponent("Call.caf")
+
+                // Part 1: Record 1.0s (48,000 frames), then simulate a 15-minute (900s) coffee break pause,
+                // then resume for another 0.5s (24,000 frames) in the same open session.
+                let part1 = generateSineWave(frequency: 440.0, amplitude: 0.4, sampleRate: 48_000, frameCount: 48_000)
+                let part2 = generateSineWave(frequency: 880.0, amplitude: 0.3, sampleRate: 48_000, frameCount: 24_000)
+                let writer1 = AudioTrackWriter(trackName: "Microphone", url: micURL, liveFeed: nil)
+                try writer1.open(recordingStartUptime: 100.0)
+                _ = try part1.withUnsafeBufferPointer {
+                    try writer1.appendMono($0.baseAddress!, frameCount: 48_000, sampleRate: 48_000, uptime: 101.0)
+                }
+                writer1.syncToDisk()
+                // Simulate 15-minute manual pause (900.0s)
+                writer1.adjustForSuspendedDuration(900.0)
+                _ = try part2.withUnsafeBufferPointer {
+                    try writer1.appendMono($0.baseAddress!, frameCount: 24_000, sampleRate: 48_000, uptime: 1001.5)
+                }
+                try writer1.finish()
+
+                expectEqual(AudioTrackWriter.existingFrameCount(at: micURL), 72_000, "15-minute pause must not inject dead silence")
+
+                // Part 2: Reopen the finalized CAF with openForAppend (and create an aligned Call.caf)
+                // and append another 0.5s (24,000 frames) -> total 2.0s (96,000 frames).
+                let part3 = generateSineWave(frequency: 660.0, amplitude: 0.5, sampleRate: 48_000, frameCount: 24_000)
+                let existingFrames = AudioTrackWriter.existingFrameCount(at: micURL)
+                let existingDuration = Double(existingFrames) / 48_000.0
+                let resumeStartUptime = 2000.0 - existingDuration
+
+                let micAppend = AudioTrackWriter(trackName: "Microphone", url: micURL, liveFeed: nil)
+                let callAppend = AudioTrackWriter(trackName: "Call", url: callURL, liveFeed: nil)
+                let micBase = try micAppend.openForAppend(recordingStartUptime: resumeStartUptime, alignToFrames: existingFrames)
+                let callBase = try callAppend.openForAppend(recordingStartUptime: resumeStartUptime, alignToFrames: existingFrames)
+                expectEqual(micBase, 72_000)
+                expectEqual(callBase, 72_000, "New Call track must align to existing Microphone frame count")
+
+                _ = try part3.withUnsafeBufferPointer {
+                    try micAppend.appendMono($0.baseAddress!, frameCount: 24_000, sampleRate: 48_000, uptime: 2000.5)
+                    try callAppend.appendMono($0.baseAddress!, frameCount: 24_000, sampleRate: 48_000, uptime: 2000.5)
+                }
+                try micAppend.finish()
+                try callAppend.finish()
+
+                let (micSR, micSamples) = try readCAFFrames(micURL)
+                let (callSR, callSamples) = try readCAFFrames(callURL)
+                expectClose(micSR, 48_000.0, accuracy: 0.1)
+                expectClose(callSR, 48_000.0, accuracy: 0.1)
+                expectEqual(micSamples.count, 96_000)
+                expectEqual(callSamples.count, 96_000)
+                expectClose(Double(micSamples[100]), Double(part1[100]), accuracy: 1e-6)
+                expectClose(Double(micSamples[48_100]), Double(part2[100]), accuracy: 1e-6)
+                expectClose(Double(micSamples[72_100]), Double(part3[100]), accuracy: 1e-6)
+                expectClose(Double(callSamples[100]), 0.0, accuracy: 1e-6)
+                expectClose(Double(callSamples[72_100]), Double(part3[100]), accuracy: 1e-6)
+            }
         }
     }
 }
