@@ -10,13 +10,16 @@ final class MarginAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         NotificationCenter.default.post(name: .marginFlushPendingEdits, object: nil)
         guard let store else {
+            WhisperEngine.shared.shutdownSync()
             return .terminateNow
         }
         store.flushSave()
+        store.cancelProcessing()
 
         guard store.recording.isRecording || store.recording.isBusyTransitioning else {
             store.audioPlayer.stop()
             store.stopAsk()
+            WhisperEngine.shared.shutdownSync()
             return .terminateNow
         }
 
@@ -24,6 +27,7 @@ final class MarginAppDelegate: NSObject, NSApplicationDelegate {
         let replyOnce: @MainActor () -> Void = { [weak self] in
             guard let self, !self.hasRepliedToTerminate else { return }
             self.hasRepliedToTerminate = true
+            WhisperEngine.shared.shutdownSync()
             sender.reply(toApplicationShouldTerminate: true)
         }
 
@@ -41,6 +45,10 @@ final class MarginAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        WhisperEngine.shared.shutdownSync()
     }
 }
 
@@ -114,6 +122,11 @@ private struct MenuContents: View {
             NSApp.activate(ignoringOtherApps: true)
         }
         if store.recording.isRecording {
+            Button(store.recording.isPaused ? "Resume recording" : "Pause recording") {
+                Task { await store.togglePauseRecording() }
+            }
+            .disabled(store.recording.isBusyTransitioning)
+
             Button("End recording") {
                 Task { await store.stopRecording() }
             }
@@ -127,7 +140,15 @@ private struct MenuContents: View {
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(store.isBusy)
-        } else if !store.hasAudio {
+        } else if store.hasAudio {
+            Button("Continue recording") {
+                openWindow(id: "notebook")
+                NSApp.activate(ignoringOtherApps: true)
+                Task { await store.continueRecording() }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(store.isBusy)
+        } else {
             Button("Start recording") {
                 openWindow(id: "notebook")
                 NSApp.activate(ignoringOtherApps: true)
