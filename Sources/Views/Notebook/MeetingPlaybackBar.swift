@@ -6,12 +6,16 @@ struct MeetingPlaybackBar: View {
     let player: AudioPlayerController
     let onTogglePlay: () -> Void
     let onSeek: (TimeInterval) -> Void
+    var recordingSession: RecordingSession? = nil
+    var onContinueRecording: (() -> Void)? = nil
 
     @State private var isScrubbing = false
     @State private var scrubFraction: Double = 0
     @State private var hoverFraction: Double?
     @State private var playHovered = false
     @State private var speedHovered = false
+    @State private var continueHovered = false
+    @State private var showContinuePopover = false
 
     private var displayedProgress: Double {
         isScrubbing ? scrubFraction : player.progress
@@ -165,6 +169,48 @@ struct MeetingPlaybackBar: View {
             .help("Change playback speed (1x, 1.25x, 1.5x, 2x, 0.75x)")
             .accessibilityLabel("Playback speed")
             .accessibilityValue(player.playbackRateLabel)
+
+            if let onContinueRecording {
+                Rectangle()
+                    .fill(Theme.border)
+                    .frame(width: 1, height: 14)
+
+                Button {
+                    if let session = recordingSession {
+                        session.refreshDevices()
+                        session.refreshCallDetection()
+                        showContinuePopover.toggle()
+                    } else {
+                        onContinueRecording()
+                    }
+                } label: {
+                    Image(systemName: "mic.badge.plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(continueHovered || showContinuePopover ? Theme.recordRed : Theme.muted)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle().fill(continueHovered || showContinuePopover ? Theme.recordRed.opacity(0.10) : Color.clear)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { continueHovered = $0 }
+                .help("Continue recording into this meeting")
+                .accessibilityLabel("Continue recording into this meeting")
+                .popover(isPresented: $showContinuePopover, arrowEdge: .top) {
+                    if let session = recordingSession {
+                        AudioInputPopover(
+                            session: session,
+                            primaryActionTitle: "Continue recording",
+                            primaryActionIcon: "mic.fill",
+                            onPrimaryAction: {
+                                showContinuePopover = false
+                                onContinueRecording()
+                            }
+                        )
+                    }
+                }
+            }
         }
         .padding(.leading, 10)
         .padding(.trailing, 12)

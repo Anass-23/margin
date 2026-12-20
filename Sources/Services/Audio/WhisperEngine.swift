@@ -5,9 +5,22 @@ import Synchronization
 
 typealias WhisperContextPool = WhisperEngine
 
+private final class ShutdownFlag: Sendable {
+    let value = Atomic<Bool>(false)
+}
+
 /// Per-decode cancellation flag polled by `whisper.cpp`'s `ggml_abort_callback` between compute nodes.
 private final class AbortFlag: Sendable {
     let cancelled = Atomic<Bool>(false)
+    let engineShuttingDown: ShutdownFlag
+
+    init(engineShuttingDown: ShutdownFlag) {
+        self.engineShuttingDown = engineShuttingDown
+    }
+
+    var shouldAbort: Bool {
+        cancelled.load(ordering: .relaxed) || engineShuttingDown.value.load(ordering: .relaxed)
+    }
 }
 
 /// Shared Metal `whisper.cpp` inference engine confined to a dedicated serial `DispatchQueue`.
@@ -55,6 +68,7 @@ final class WhisperEngine: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "Margin.whisper.inference", qos: .userInitiated)
     private let memoryPressureSource: DispatchSourceMemoryPressure
+    private let shuttingDown = ShutdownFlag()
     private var loadedModelPath: String?
     private var context: OpaquePointer?
 
@@ -82,20 +96,21 @@ final class WhisperEngine: @unchecked Sendable {
 
     func warmUp(model: URL) async throws {
         try Task.checkCancellation()
-        let abortFlag = AbortFlag()
+        guard !shuttingDown.value.load(ordering: .relaxed) else { throw CancellationError() }
+        let abortFlag = AbortFlag(engineShuttingDown: shuttingDown)
         try await withTaskCancellationHandler {
             if Task.isCancelled {
                 abortFlag.cancelled.store(true, ordering: .relaxed)
             }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 queue.async { [self] in
-                    if abortFlag.cancelled.load(ordering: .relaxed) {
+                    if abortFlag.shouldAbort {
                         continuation.resume(throwing: CancellationError())
                         return
                     }
                     do {
                         _ = try self.ensureContextOnQueue(for: model)
-                        if abortFlag.cancelled.load(ordering: .relaxed) {
+                        if abortFlag.shouldAbort {
                             continuation.resume(throwing: CancellationError())
                         } else {
                             continuation.resume()
@@ -117,6 +132,19 @@ final class WhisperEngine: @unchecked Sendable {
                     AppLog.whisper.info("Evicted cached Whisper Metal context")
                 }
                 continuation.resume()
+            }
+        }
+    }
+
+    /// Synchronously aborts any active decode and frees the cached `whisper_context` before process `exit()`.
+    /// Prevents `libggml-metal`'s static C++ destructor (`ggml_metal_rsets_free`) from asserting on leaked
+    /// Metal residency sets during `⌘Q` termination.
+    func shutdownSync() {
+        shuttingDown.value.store(true, ordering: .relaxed)
+        memoryPressureSource.cancel()
+        queue.sync {
+            if self.evictOnQueue() {
+                AppLog.whisper.info("Released Whisper Metal context for clean app termination")
             }
         }
     }
@@ -145,9 +173,10 @@ final class WhisperEngine: @unchecked Sendable {
         prompt: String = ""
     ) async throws -> [RawSegment] {
         try Task.checkCancellation()
+        guard !shuttingDown.value.load(ordering: .relaxed) else { throw CancellationError() }
         guard !samples.isEmpty else { return [] }
 
-        let abortFlag = AbortFlag()
+        let abortFlag = AbortFlag(engineShuttingDown: shuttingDown)
         return try await withTaskCancellationHandler {
             if Task.isCancelled {
                 abortFlag.cancelled.store(true, ordering: .relaxed)
@@ -220,12 +249,12 @@ final class WhisperEngine: @unchecked Sendable {
         abortFlag: AbortFlag
     ) throws -> [RawSegment] {
         dispatchPrecondition(condition: .onQueue(queue))
-        if abortFlag.cancelled.load(ordering: .relaxed) {
+        if abortFlag.shouldAbort {
             throw CancellationError()
         }
 
         let ctx = try ensureContextOnQueue(for: model)
-        if abortFlag.cancelled.load(ordering: .relaxed) {
+        if abortFlag.shouldAbort {
             throw CancellationError()
         }
 
@@ -246,7 +275,7 @@ final class WhisperEngine: @unchecked Sendable {
             guard let userData else { return false }
             return Unmanaged<AbortFlag>.fromOpaque(userData)
                 .takeUnretainedValue()
-                .cancelled.load(ordering: .relaxed)
+                .shouldAbort
         }
         params.abort_callback_user_data = Unmanaged.passUnretained(abortFlag).toOpaque()
 
@@ -271,7 +300,7 @@ final class WhisperEngine: @unchecked Sendable {
         }
         let elapsedMs = Self.milliseconds(from: started, to: clock.now)
 
-        if abortFlag.cancelled.load(ordering: .relaxed) {
+        if abortFlag.shouldAbort {
             AppLog.whisper.info(
                 "Cancelled Whisper decode after \(elapsedMs, format: .fixed(precision: 1), privacy: .public) ms"
             )

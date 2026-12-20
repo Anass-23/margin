@@ -26,55 +26,75 @@ struct RecordingDockMeterView: View {
 
     @ViewBuilder
     private func meterRow(at now: Date, reducedMotion: Bool) -> some View {
-        let startedAt = session.startedAt ?? now
-        let staleMic = now.timeIntervalSince(meters.lastMicBuffer) > 1.2
-        let waiting = now.timeIntervalSince(startedAt) < 2.0
-        let micLevelValue = staleMic ? Float(0) : meters.micLevel
-        let callLevelValue = (session.capturesCallTrack && meters.callReceiving) ? meters.callLevel : Float(0)
-        let combinedLevel = max(micLevelValue, callLevelValue)
-
-        HStack(spacing: 10) {
-            Text(startedAt, style: .timer)
-                .font(.system(size: 13.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Theme.ink)
-                .monospacedDigit()
-                .fixedSize()
-
-            // Single clean 7-bar live equalizer (reacts to both mic & call audio)
-            if reducedMotion {
-                steppedCapsuleMeter(level: combinedLevel, color: Theme.live)
-            } else {
-                equalizerBars(level: combinedLevel, color: Theme.live, barCount: 7)
-            }
-
-            if session.isSuspendedForSleep || session.micHealth == .suspendedForSleep {
-                Text("Paused")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.orange)
-            } else if session.micHealth == .rebuilding || session.tapHealth == .rebuilding {
-                Text("Switching route…")
-                    .font(.system(size: 11, weight: .medium))
+        if session.isPaused {
+            let elapsed = session.pausedElapsed ?? 0
+            HStack(spacing: 10) {
+                Text(AudioPlayerController.formatTime(elapsed))
+                    .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.muted)
-            } else if session.micHealth == .muted {
-                Text("Muted")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .fixedSize()
+
+                Text("Paused")
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.orange)
-            } else if session.micHealth == .permissionDenied {
-                Text("Mic off")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.orange)
-            } else if case .silentHardware = session.micHealth {
-                Text("No signal")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.orange)
-            } else if staleMic && !waiting && !meters.callReceiving {
-                Text("No audio")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.12), in: Capsule())
             }
+            .padding(.leading, 8)
+            .help("Recording paused. Click Resume when ready to continue.")
+        } else {
+            let startedAt = session.startedAt ?? now
+            let staleMic = now.timeIntervalSince(meters.lastMicBuffer) > 1.2
+            let waiting = now.timeIntervalSince(startedAt) < 2.0
+            let micLevelValue = staleMic ? Float(0) : meters.micLevel
+            let callLevelValue = (session.capturesCallTrack && meters.callReceiving) ? meters.callLevel : Float(0)
+            let combinedLevel = max(micLevelValue, callLevelValue)
+
+            HStack(spacing: 10) {
+                Text(startedAt, style: .timer)
+                    .font(.system(size: 13.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.ink)
+                    .monospacedDigit()
+                    .fixedSize()
+
+                // Single clean 7-bar live equalizer (reacts to both mic & call audio)
+                if reducedMotion {
+                    steppedCapsuleMeter(level: combinedLevel, color: Theme.live)
+                } else {
+                    equalizerBars(level: combinedLevel, color: Theme.live, barCount: 7)
+                }
+
+                if session.isSuspendedForSleep || session.micHealth == .suspendedForSleep {
+                    Text("Paused")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.orange)
+                } else if session.micHealth == .rebuilding || session.tapHealth == .rebuilding {
+                    Text("Switching route…")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                } else if session.micHealth == .muted {
+                    Text("Muted")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                } else if session.micHealth == .permissionDenied {
+                    Text("Mic off")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                } else if case .silentHardware = session.micHealth {
+                    Text("No signal")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                } else if staleMic && !waiting && !meters.callReceiving {
+                    Text("No audio")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.leading, 8)
+            .help(session.activeMicName.isEmpty ? "Recording audio" : "Recording with \(session.activeMicName)")
         }
-        .padding(.leading, 8)
-        .help(session.activeMicName.isEmpty ? "Recording audio" : "Recording with \(session.activeMicName)")
     }
 
     private var meterAccessibilityLabel: String {
@@ -517,6 +537,9 @@ extension NotebookWindow {
 
     private var hasActiveAudioStatusBanner: Bool {
         if store.recording.isRecording {
+            if store.recording.isPaused {
+                return !(store.recording.lowDiskWarning ?? "").isEmpty
+            }
             if let diskWarning = store.recording.lowDiskWarning, !diskWarning.isEmpty { return true }
             switch effectiveMicHealthBannerState {
             case .permissionDenied, .muted, .silentHardware, .suspendedForSleep:
@@ -542,40 +565,42 @@ extension NotebookWindow {
                         )
                     }
 
-                    switch effectiveMicHealthBannerState {
-                    case .permissionDenied:
-                        warningBannerPill(
-                            icon: "mic.slash.fill",
-                            text: "Microphone access is off. Allow Margin in System Settings.",
-                            actionTitle: "Open Settings",
-                            action: { store.recording.openMicrophoneSettings() }
-                        )
-                    case .muted:
-                        warningBannerPill(
-                            icon: "mic.slash.fill",
-                            text: "Microphone is muted in macOS / AirPods. Unmute to capture your voice."
-                        )
-                    case .silentHardware(let micName):
-                        warningBannerPill(
-                            icon: "exclamationmark.triangle.fill",
-                            text: "No audio signal from \(micName). Check mute switch or input device."
-                        )
-                    case .suspendedForSleep:
-                        warningBannerPill(
-                            icon: "moon.zzz.fill",
-                            text: "Recording paused for Mac sleep. Resuming audio…"
-                        )
-                    case .healthy, .rebuilding:
-                        EmptyView()
-                    }
+                    if !store.recording.isPaused {
+                        switch effectiveMicHealthBannerState {
+                        case .permissionDenied:
+                            warningBannerPill(
+                                icon: "mic.slash.fill",
+                                text: "Microphone access is off. Allow Margin in System Settings.",
+                                actionTitle: "Open Settings",
+                                action: { store.recording.openMicrophoneSettings() }
+                            )
+                        case .muted:
+                            warningBannerPill(
+                                icon: "mic.slash.fill",
+                                text: "Microphone is muted in macOS / AirPods. Unmute to capture your voice."
+                            )
+                        case .silentHardware(let micName):
+                            warningBannerPill(
+                                icon: "exclamationmark.triangle.fill",
+                                text: "No audio signal from \(micName). Check mute switch or input device."
+                            )
+                        case .suspendedForSleep:
+                            warningBannerPill(
+                                icon: "moon.zzz.fill",
+                                text: "Recording paused for Mac sleep. Resuming audio…"
+                            )
+                        case .healthy, .rebuilding:
+                            EmptyView()
+                        }
 
-                    if case .permissionSuspected(let warning) = store.recording.tapHealth {
-                        warningBannerPill(
-                            icon: "exclamationmark.triangle.fill",
-                            text: warning,
-                            actionTitle: "Open Settings",
-                            action: { store.recording.openSystemAudioSettings() }
-                        )
+                        if case .permissionSuspected(let warning) = store.recording.tapHealth {
+                            warningBannerPill(
+                                icon: "exclamationmark.triangle.fill",
+                                text: warning,
+                                actionTitle: "Open Settings",
+                                action: { store.recording.openSystemAudioSettings() }
+                            )
+                        }
                     }
                 } else {
                     if let recoveredBanner = store.recoveredRecordingBanner {
@@ -587,6 +612,19 @@ extension NotebookWindow {
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(2)
+                            if store.hasAudio {
+                                Button("Resume") {
+                                    Task { await store.continueRecording() }
+                                }
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(Theme.recordRed, in: Capsule())
+                                .buttonStyle(.plain)
+                                .disabled(store.isBusy)
+                                .accessibilityLabel("Resume recovered recording")
+                            }
                             if store.hasAudio && store.passages.isEmpty {
                                 Button("Transcribe") {
                                     store.dismissRecoveredBanner()
@@ -705,7 +743,7 @@ extension NotebookWindow {
     @ViewBuilder
     var floatingDock: some View {
         if store.recording.isRecording {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 RecordingDockMeterView(
                     meters: store.recording.meters,
                     session: store.recording
@@ -717,6 +755,69 @@ extension NotebookWindow {
                     }
                     .buttonStyle(SoftPillStyle())
                     .accessibilityLabel("Return to live recording note")
+                }
+
+                if store.recording.isPaused {
+                    Rectangle()
+                        .fill(Theme.border)
+                        .frame(width: 1, height: 16)
+
+                    Button {
+                        inputs.toggle()
+                        store.recording.refreshDevices()
+                        store.recording.refreshCallDetection()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: store.recording.captureMode.icon)
+                                .font(.system(size: 11.5))
+                            Text(audioDockLabel)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(Theme.subtle)
+                        }
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Change audio mode or microphone before resuming")
+                    .accessibilityLabel("Audio input while paused")
+                    .accessibilityValue(audioDockLabel)
+                    .popover(isPresented: $inputs, arrowEdge: .top) {
+                        AudioInputPopover(session: store.recording)
+                            .preferredColorScheme(appearance.colorScheme)
+                    }
+
+                    Button {
+                        Task { await store.resumeRecording() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("Resume")
+                        }
+                    }
+                    .buttonStyle(AccentPillStyle(color: Theme.recordRed))
+                    .disabled(store.recording.captureMode == .appAndMic && store.recording.selection == nil && store.recording.detectedCall == nil)
+                    .help("Resume recording")
+                    .accessibilityLabel("Resume recording")
+                } else {
+                    Button {
+                        Task { await store.pauseRecording() }
+                    } label: {
+                        Image(systemName: "pause.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 30, height: 30)
+                            .background(Theme.surface, in: Circle())
+                            .overlay(Circle().stroke(Theme.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Pause recording (e.g. for a break)")
+                    .accessibilityLabel("Pause recording")
                 }
 
                 Button("End") { Task { await store.stopRecording() } }
@@ -734,7 +835,11 @@ extension NotebookWindow {
             MeetingPlaybackBar(
                 player: store.audioPlayer,
                 onTogglePlay: { store.toggleFullPlayback() },
-                onSeek: { store.seekPlayback(to: $0) }
+                onSeek: { store.seekPlayback(to: $0) },
+                recordingSession: store.recording,
+                onContinueRecording: store.processingAI ? nil : {
+                    Task { await store.continueRecording() }
+                }
             )
             .disabled(store.recording.isBusyTransitioning)
         } else {

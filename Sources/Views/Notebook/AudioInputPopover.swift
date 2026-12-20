@@ -4,7 +4,14 @@ import AppKit
 /// Custom, native-feeling popover for choosing audio capture mode, call source, and microphone.
 struct AudioInputPopover: View {
     let session: RecordingSession
+    var primaryActionTitle: String? = nil
+    var primaryActionIcon: String = "mic.fill"
+    var onPrimaryAction: (() -> Void)? = nil
     @State private var showAllApps = false
+
+    private var canRunPrimaryAction: Bool {
+        !(session.captureMode == .appAndMic && session.selection == nil && session.detectedCall == nil)
+    }
 
     private var filteredApps: [RunningAppInfo] {
         if showAllApps { return session.apps }
@@ -246,6 +253,23 @@ struct AudioInputPopover: View {
                     .foregroundStyle(Theme.muted)
                     .buttonStyle(.plain)
                 }
+            }
+            if let primaryActionTitle, let onPrimaryAction {
+                Divider()
+                    .overlay(Theme.border)
+
+                Button {
+                    onPrimaryAction()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: primaryActionIcon)
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(primaryActionTitle)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AccentPillStyle(color: Theme.recordRed))
+                .disabled(!canRunPrimaryAction)
             }
         }
         .padding(16)

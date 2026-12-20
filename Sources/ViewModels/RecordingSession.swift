@@ -34,6 +34,7 @@ final class RecordingSession {
         case idle
         case starting
         case recording(startedAt: Date, folder: URL)
+        case paused(elapsed: TimeInterval, folder: URL)
         case stopping
         case failed(String)
     }
@@ -41,24 +42,38 @@ final class RecordingSession {
     private(set) var phase: Phase = .idle
 
     var isRecording: Bool {
-        if case .recording = phase { return true }
+        switch phase {
+        case .recording, .paused: return true
+        case .idle, .starting, .stopping, .failed: return false
+        }
+    }
+
+    var isPaused: Bool {
+        if case .paused = phase { return true }
         return false
     }
 
     var isBusyTransitioning: Bool {
         switch phase {
         case .starting, .stopping: return true
-        case .idle, .recording, .failed: return false
+        case .idle, .recording, .paused, .failed: return false
         }
     }
 
     var activeRecordingFolder: URL? {
-        if case .recording(_, let folder) = phase { return folder }
-        return nil
+        switch phase {
+        case .recording(_, let folder), .paused(_, let folder): return folder
+        case .idle, .starting, .stopping, .failed: return nil
+        }
     }
 
     var startedAt: Date? {
         if case .recording(let startedAt, _) = phase { return startedAt }
+        return nil
+    }
+
+    var pausedElapsed: TimeInterval? {
+        if case .paused(let elapsed, _) = phase { return elapsed }
         return nil
     }
 
@@ -95,6 +110,16 @@ final class RecordingSession {
     @ObservationIgnored private var recorder: Recorder?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
     @ObservationIgnored private var isTerminating = false
+    @ObservationIgnored private var prefixPassages = [Passage]()
+    @ObservationIgnored private var startedCaptureConfig: (mode: AudioCaptureMode, appPID: pid_t?, micUID: String)?
+
+    var didChangeCaptureConfigWhilePaused: Bool {
+        guard isPaused, let started = startedCaptureConfig else { return false }
+        if started.mode != captureMode { return true }
+        if started.micUID != microphone { return true }
+        if captureMode == .appAndMic && started.appPID != selection { return true }
+        return false
+    }
 
     @ObservationIgnored var onLivePassagesUpdated: ((URL, [Passage]) -> Void)?
     @ObservationIgnored var onUnexpectedStop: ((String) async -> Void)?
@@ -116,7 +141,12 @@ final class RecordingSession {
 
     // MARK: - Recording Lifecycle
 
-    func start(in folder: URL, initialPrompt: String = "") async throws {
+    func start(
+        in folder: URL,
+        initialPrompt: String = "",
+        append: Bool = false,
+        existingPassages: [Passage] = []
+    ) async throws {
         guard !isRecording, !isBusyTransitioning, !isTerminating else { return }
         phase = .starting
 
@@ -154,13 +184,14 @@ final class RecordingSession {
             recorder = session
 
             let device = microphone.isEmpty ? nil : microphone
+            let existingDuration: Double
             switch captureMode {
             case .micOnly:
                 capturesCallTrack = false
-                try await session.startMicrophone(device)
+                existingDuration = try await session.startMicrophone(device, append: append)
             case .systemAndMic:
                 capturesCallTrack = true
-                try await session.startSystemAudio(microphone: device)
+                existingDuration = try await session.startSystemAudio(microphone: device, append: append)
             case .appAndMic:
                 capturesCallTrack = true
                 let cachedTarget = apps.first { $0.pid == selection }
@@ -172,7 +203,12 @@ final class RecordingSession {
                 guard let targetApp else {
                     throw AudioCaptureError.targetAppMissing
                 }
-                try await session.startAppAudio(pid: targetApp.pid, bundleID: targetApp.bundleID, microphone: device)
+                existingDuration = try await session.startAppAudio(
+                    pid: targetApp.pid,
+                    bundleID: targetApp.bundleID,
+                    microphone: device,
+                    append: append
+                )
             }
 
             if isTerminating {
@@ -188,14 +224,21 @@ final class RecordingSession {
             micHealth = .healthy
             isSuspendedForSleep = false
             lowDiskWarning = nil
-            livePassages = []
+            prefixPassages = append ? existingPassages : []
+            livePassages = prefixPassages
             if activeMicName.isEmpty {
                 activeMicName = resolvedInitialMicName()
             }
             tapHealth = capturesCallTrack ? .waitingForAudio : .inactive
-            phase = .recording(startedAt: .now, folder: folder)
-            postAccessibilityAnnouncement("Recording started on \(activeMicName)")
-            startLive(feed: session.liveFeed, folder: folder, initialPrompt: initialPrompt)
+            startedCaptureConfig = (captureMode, captureMode == .appAndMic ? selection : nil, microphone)
+            phase = .recording(startedAt: Date.now.addingTimeInterval(-existingDuration), folder: folder)
+            postAccessibilityAnnouncement(append ? "Recording resumed on \(activeMicName)" : "Recording started on \(activeMicName)")
+            startLive(
+                feed: session.liveFeed,
+                folder: folder,
+                initialPrompt: initialPrompt,
+                timeOffsetSeconds: existingDuration
+            )
         } catch {
             if let createdSession, recorder === createdSession {
                 recorder = nil
@@ -203,6 +246,27 @@ final class RecordingSession {
             phase = .failed(error.localizedDescription)
             throw error
         }
+    }
+
+    func pause() async {
+        guard case .recording(let startedAt, let folder) = phase, let session = recorder else { return }
+        let elapsed = max(0, Date.now.timeIntervalSince(startedAt))
+        await session.pause()
+        guard case .recording(_, let currentFolder) = phase, currentFolder == folder else { return }
+        meters.reset()
+        phase = .paused(elapsed: elapsed, folder: folder)
+        liveStatus = "Paused"
+        postAccessibilityAnnouncement("Recording paused")
+    }
+
+    func resume() async {
+        guard case .paused(let elapsed, let folder) = phase, let session = recorder else { return }
+        await session.resume()
+        guard case .paused(_, let currentFolder) = phase, currentFolder == folder else { return }
+        meters.reset()
+        phase = .recording(startedAt: Date.now.addingTimeInterval(-elapsed), folder: folder)
+        liveStatus = ""
+        postAccessibilityAnnouncement("Recording resumed")
     }
 
     @discardableResult
@@ -239,7 +303,9 @@ final class RecordingSession {
         lowDiskWarning = nil
         activeMicName = ""
         liveStatus = ""
+        prefixPassages = []
         livePassages = []
+        startedCaptureConfig = nil
         phase = issues.isEmpty ? .idle : .failed(issues.joined(separator: " · "))
         postAccessibilityAnnouncement("Recording stopped")
 
@@ -274,33 +340,42 @@ final class RecordingSession {
         lowDiskWarning = nil
         activeMicName = ""
         liveStatus = ""
+        prefixPassages = []
         livePassages = []
+        startedCaptureConfig = nil
         phase = .idle
     }
 
-    private func startLive(feed: LiveAudioFeed, folder: URL, initialPrompt: String) {
+    private func startLive(
+        feed: LiveAudioFeed,
+        folder: URL,
+        initialPrompt: String,
+        timeOffsetSeconds: Double
+    ) {
         liveStatus = "Warming up Whisper…"
         liveTask = Task { [weak self] in
             do {
                 let worker = LiveWhisper(
                     model: try Engines.whisperURL(Engines.whisper),
                     feed: feed,
-                    initialPrompt: initialPrompt
+                    initialPrompt: initialPrompt,
+                    timeOffsetSeconds: timeOffsetSeconds
                 )
                 try await worker.warmUp()
                 try Task.checkCancellation()
                 guard let self, self.activeRecordingFolder == folder else { return }
-                self.liveStatus = "Listening for speech…"
+                self.liveStatus = self.isPaused ? "Paused" : "Listening for speech…"
 
                 while !Task.isCancelled {
-                    if let snapshot = try await worker.read() {
+                    if !self.isPaused, let snapshot = try await worker.read() {
                         try Task.checkCancellation()
                         guard self.activeRecordingFolder == folder else { break }
-                        self.livePassages = snapshot
+                        let merged = self.prefixPassages + snapshot
+                        self.livePassages = merged
                         if !snapshot.isEmpty && !self.liveStatus.isEmpty {
                             self.liveStatus = ""
                         }
-                        self.onLivePassagesUpdated?(folder, snapshot)
+                        self.onLivePassagesUpdated?(folder, merged)
                     }
                     try await Task.sleep(for: .milliseconds(250))
                 }

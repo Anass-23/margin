@@ -944,12 +944,14 @@ actor LiveWhisper {
     private let model: URL
     private let feed: LiveAudioFeed
     private let initialPrompt: String
+    private let timeOffsetSeconds: Double
     private let decoder: DecodeHandler
 
     init(
         model: URL,
         feed: LiveAudioFeed,
         initialPrompt: String = "",
+        timeOffsetSeconds: Double = 0,
         decoder: @escaping DecodeHandler = { model, samples, prompt in
             try await WhisperEngine.shared.decode(model: model, samples: samples, prompt: prompt)
         }
@@ -957,6 +959,7 @@ actor LiveWhisper {
         self.model = model
         self.feed = feed
         self.initialPrompt = initialPrompt
+        self.timeOffsetSeconds = max(0, timeOffsetSeconds)
         self.decoder = decoder
     }
 
@@ -1003,7 +1006,7 @@ actor LiveWhisper {
                 continue
             }
             state.cursor = slice.startFrame
-            let windowStartSec = Double(slice.startFrame) / rate
+            let windowStartSec = timeOffsetSeconds + Double(slice.startFrame) / rate
             let samples = slice.samples
             let processedEndFrame = slice.startFrame + Int64(slice.samples.count)
 
@@ -1112,7 +1115,7 @@ actor LiveWhisper {
         var heads = [Double]()
         for trackName in ["Microphone", "Call"] {
             let trackTotal = (trackName == "Call") ? callTotal : micTotal
-            let cursorSec = Double(tracks[trackName]?.cursor ?? 0) / rate
+            let cursorSec = timeOffsetSeconds + Double(tracks[trackName]?.cursor ?? 0) / rate
             let trackDrafts = window.drafts(for: trackName)
             if let firstDraft = trackDrafts.first {
                 heads.append(min(cursorSec, firstDraft.passage.seconds))

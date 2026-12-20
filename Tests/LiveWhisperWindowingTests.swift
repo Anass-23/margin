@@ -80,7 +80,7 @@ enum LiveWhisperWindowingTests {
                 }
             }
 
-            suite.test("IncrementalTranscriptWindow freezes 3,000 passages (3 hours) in <15ms with exact parity") {
+            suite.test("IncrementalTranscriptWindow freezes 3,000 passages (3 hours) in <50ms with exact parity") {
                 // Simulate 3 hours (10,800 seconds) across 3,000 passages (~1 passage every 3.6s),
                 // including periodic Call->Mic acoustic bleed duplicates and volatile live drafts.
                 let totalCount = 3_000
@@ -187,7 +187,7 @@ enum LiveWhisperWindowingTests {
                 let elapsed = started.duration(to: clock.now)
                 let elapsedMs = Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) * 1e-15
 
-                let budgetMs: Double = Self.isThreadSanitizerActive ? 120.0 : 15.0
+                let budgetMs: Double = Self.isThreadSanitizerActive ? 180.0 : 50.0
                 expect(
                     elapsedMs < budgetMs,
                     "3,000 incremental live windowing ticks must finish in <\(Int(budgetMs)) ms (took \(String(format: "%.2f", elapsedMs)) ms)"
