@@ -22,31 +22,74 @@ enum OwnerBadgeColor {
     }
 }
 
-/// Native macOS-style document view & template popover anchored to the top toolbar switcher.
+/// Native macOS-style summary template & regeneration popover anchored to the top toolbar.
 struct DocumentViewPopover: View {
     @Bindable var store: NoteStore
     @Binding var isPresented: Bool
     @Binding var showingNewTemplate: Bool
-    @State private var showingAllTemplates = false
-
-    private var openActionCount: Int {
-        store.report?.actionItems.filter { !$0.completed }.count ?? 0
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(MeetingViewMode.allCases) { mode in
-                let isSelected = store.viewMode == mode
-                let badge: String? = (mode == .actionItems && openActionCount > 0) ? "\(openActionCount)" : mode.shortcutLabel
+            Text("SUMMARY TEMPLATE")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(Theme.subtle)
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .padding(.bottom, 2)
+
+            ForEach(MeetingTemplate.allCases) { tpl in
+                let active = store.activeCustomTemplateID == nil && store.selectedTemplate == tpl
                 MenuRow(
-                    icon: mode.icon,
-                    title: mode.rawValue,
-                    iconColor: mode.accentColor,
-                    trailingIcon: isSelected ? "checkmark" : nil,
-                    trailingText: isSelected ? nil : badge
+                    icon: tpl.icon,
+                    title: tpl.rawValue,
+                    iconColor: tpl.accentColor,
+                    trailingIcon: active ? "checkmark" : nil,
+                    disabled: store.processingAI
                 ) {
-                    store.viewMode = mode
+                    store.activeCustomTemplateID = nil
+                    store.selectedTemplate = tpl
                     isPresented = false
+                    if store.report != nil || store.hasAudio || !store.draft.writing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Task { await store.process(withNotes: true, template: tpl) }
+                    }
+                }
+            }
+
+            if !store.customTemplates.isEmpty {
+                Rectangle()
+                    .fill(Theme.border)
+                    .frame(height: 1)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+
+                ForEach(store.customTemplates) { custom in
+                    let active = store.activeCustomTemplateID == custom.id
+                    HStack(spacing: 2) {
+                        MenuRow(
+                            icon: custom.icon,
+                            title: custom.name,
+                            trailingIcon: active ? "checkmark" : nil,
+                            disabled: store.processingAI
+                        ) {
+                            store.activeCustomTemplateID = custom.id
+                            isPresented = false
+                            if store.report != nil || store.hasAudio || !store.draft.writing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Task { await store.process(withNotes: true) }
+                            }
+                        }
+                        Button {
+                            store.deleteCustomTemplate(id: custom.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Theme.subtle)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Delete template")
+                        .accessibilityLabel("Delete \(custom.name) template")
+                    }
                 }
             }
 
@@ -54,79 +97,6 @@ struct DocumentViewPopover: View {
                 .fill(Theme.border)
                 .frame(height: 1)
                 .padding(.vertical, 5)
-
-            MenuRow(
-                icon: "rectangle.stack",
-                title: "All templates",
-                iconColor: Theme.pillPink,
-                trailingIcon: showingAllTemplates ? "chevron.down" : "chevron.right",
-                trailingText: showingAllTemplates ? nil : store.activeTemplateName
-            ) {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    showingAllTemplates.toggle()
-                }
-            }
-
-            if showingAllTemplates {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(MeetingTemplate.allCases) { tpl in
-                        let active = store.activeCustomTemplateID == nil && store.selectedTemplate == tpl
-                        MenuRow(
-                            icon: tpl.icon,
-                            title: tpl.rawValue,
-                            iconColor: tpl.accentColor,
-                            trailingIcon: active ? "checkmark" : nil,
-                            disabled: store.processingAI
-                        ) {
-                            store.activeCustomTemplateID = nil
-                            store.selectedTemplate = tpl
-                            isPresented = false
-                            if store.report != nil || store.hasAudio || !store.draft.writing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Task { await store.process(withNotes: true, template: tpl) }
-                            }
-                        }
-                    }
-
-                    if !store.customTemplates.isEmpty {
-                        Rectangle()
-                            .fill(Theme.border)
-                            .frame(height: 1)
-                            .padding(.vertical, 3)
-                            .padding(.horizontal, 6)
-
-                        ForEach(store.customTemplates) { custom in
-                            let active = store.activeCustomTemplateID == custom.id
-                            HStack(spacing: 2) {
-                                MenuRow(
-                                    icon: custom.icon,
-                                    title: custom.name,
-                                    trailingIcon: active ? "checkmark" : nil,
-                                    disabled: store.processingAI
-                                ) {
-                                    store.activeCustomTemplateID = custom.id
-                                    isPresented = false
-                                    if store.report != nil || store.hasAudio || !store.draft.writing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        Task { await store.process(withNotes: true) }
-                                    }
-                                }
-                                Button {
-                                    store.deleteCustomTemplate(id: custom.id)
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(Theme.subtle)
-                                        .frame(width: 24, height: 24)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Delete template")
-                                .accessibilityLabel("Delete \(custom.name) template")
-                            }
-                        }
-                    }
-                }
-                .padding(.leading, 10)
-                .padding(.vertical, 2)
-            }
 
             MenuRow(
                 icon: "plus",
@@ -156,7 +126,7 @@ struct DocumentViewPopover: View {
             }
         }
         .padding(7)
-        .frame(width: 246)
+        .frame(width: 236)
         .background(Theme.card)
     }
 
