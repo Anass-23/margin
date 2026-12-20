@@ -4,7 +4,12 @@ import IOKit
 import Metal
 
 enum AppleGPU {
+    // MTLDevice is thread-safe per Apple Metal docs (conforms to Sendable in macOS 26 SDK, not macOS 15 SDK).
+    #if compiler(>=6.2)
     static let device = MTLCreateSystemDefaultDevice()
+    #else
+    nonisolated(unsafe) static let device = MTLCreateSystemDefaultDevice()
+    #endif
     static let name = device?.name ?? "Apple GPU"
     static let recommendedMaxMemory: UInt64 = device?.recommendedMaxWorkingSetSize ?? 0
 

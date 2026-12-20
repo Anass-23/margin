@@ -330,10 +330,14 @@ extension View {
     /// Applies Apple's native soft top scroll-edge effect on macOS 26+ while compiling cleanly for macOS 15 release targets.
     @ViewBuilder
     func softTopScrollEdgeEffect() -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }
