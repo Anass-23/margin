@@ -32,7 +32,11 @@ jobs:
           else
             TAG="${GITHUB_REF_NAME}"
           fi
+          SHORT_VERSION="${TAG#v}"
+          BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "short_version=${SHORT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
           case "$TAG" in
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
             *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
@@ -79,6 +83,17 @@ jobs:
           cmake --build "$WHISPER_SRC/build" --parallel
           cmake --install "$WHISPER_SRC/build"
 
+      - name: Restore cached Sparkle 2 framework
+        id: sparkle-cache
+        uses: actions/cache@v4
+        with:
+          path: build/sparkle
+          key: sparkle-2.11.1-macos
+
+      - name: Fetch Sparkle 2 framework
+        if: steps.sparkle-cache.outputs.cache-hit != 'true'
+        run: ./scripts/fetch_sparkle.sh
+
       - name: Install dmgbuild
         run: |
           python3 -m venv "$RUNNER_TEMP/dmg-venv"
@@ -104,12 +119,14 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
-      - name: Build, sign, and package Release DMG
+      - name: Build, sign, and package Release DMG & Sparkle ZIP
         env:
           BUILD_CONFIG: prod
           BUNDLE_MODELS: "0"
           WHISPER_PREFIX: ${{ runner.temp }}/whisper-prefix
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APP_VERSION: ${{ steps.meta.outputs.short_version }}
+          APP_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
         run: |
           ./scripts/create_dmg.sh
           DMG_PATH=$(ls build/Margin-*.dmg | head -n 1)
@@ -128,9 +145,12 @@ jobs:
             echo "ERROR: Found /opt/homebrew reference in release bundle"
             exit 1
           fi
+          ZIP_PATH="build/Margin-${{ steps.meta.outputs.tag }}-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/Margin.app "$ZIP_PATH"
           echo "DMG_PATH=${DMG_PATH}" >> "$GITHUB_ENV"
+          echo "ZIP_PATH=${ZIP_PATH}" >> "$GITHUB_ENV"
 
-      - name: Notarize and staple DMG with Apple
+      - name: Notarize and staple DMG & Sparkle ZIP with Apple
         env:
           NOTARY_API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
@@ -139,18 +159,53 @@ jobs:
           KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
           printf '%s' "$NOTARY_API_KEY_P8" | base64 --decode > "$KEY_PATH"
 
+          # Notarize the app ZIP, staple Margin.app, and re-zip so Sparkle installs a stapled bundle.
+          xcrun notarytool submit "$ZIP_PATH" \
+            --key "$KEY_PATH" \
+            --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" \
+            --wait
+          xcrun stapler staple build/Margin.app
+          xcrun stapler validate build/Margin.app
+          rm -f "$ZIP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent build/Margin.app "$ZIP_PATH"
+
           xcrun notarytool submit "$DMG_PATH" \
             --key "$KEY_PATH" \
             --key-id "$NOTARY_KEY_ID" \
             --issuer "$NOTARY_ISSUER_ID" \
             --wait
-
           xcrun stapler staple "$DMG_PATH"
           xcrun stapler validate "$DMG_PATH"
 
-      - name: Generate SHA-256 checksum
+      - name: Sign Sparkle ZIP with Ed25519 key
+        id: sparkle-sign
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          (cd build && shasum -a 256 "$(basename "$DMG_PATH")" > SHA256SUMS.txt)
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "Warning: SPARKLE_PRIVATE_KEY secret not set; skipping Sparkle EdDSA signing & appcast update."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SPARKLE_KEY_FILE="$RUNNER_TEMP/sparkle_ed25519.key"
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" > "$SPARKLE_KEY_FILE"
+          chmod 600 "$SPARKLE_KEY_FILE"
+          SIGN_OUT=$(build/sparkle/bin/sign_update --ed-key-file "$SPARKLE_KEY_FILE" "$ZIP_PATH")
+          rm -f "$SPARKLE_KEY_FILE"
+          ED_SIG=$(printf '%s' "$SIGN_OUT" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')
+          ZIP_LEN=$(printf '%s' "$SIGN_OUT" | sed -n 's/.*length="\([^"]*\)".*/\1/p')
+          if [ -z "$ED_SIG" ] || [ -z "$ZIP_LEN" ]; then
+            echo "Error: Failed to parse sign_update output: $SIGN_OUT" >&2
+            exit 1
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "ed_signature=${ED_SIG}" >> "$GITHUB_OUTPUT"
+          echo "length=${ZIP_LEN}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd build && shasum -a 256 "$(basename "$DMG_PATH")" "$(basename "$ZIP_PATH")" > SHA256SUMS.txt)
           cat build/SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -164,13 +219,50 @@ jobs:
           fi
           gh release create "$TAG" \
             "$DMG_PATH" \
+            "$ZIP_PATH" \
             build/SHA256SUMS.txt \
             --title "Margin ${TAG}" \
             --generate-notes \
             $PRERELEASE_FLAG
 
+      - name: Publish updated Sparkle appcast.xml
+        if: steps.sparkle-sign.outputs.signed == 'true'
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          ZIP_NAME="$(basename "$ZIP_PATH")"
+          ZIP_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${ZIP_NAME}"
+          NOTES_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+
+          APPCAST_WORK="$RUNNER_TEMP/appcast-branch"
+          rm -rf "$APPCAST_WORK"
+          if git ls-remote --exit-code --heads origin appcast >/dev/null 2>&1; then
+            git clone --depth 1 --branch appcast "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$APPCAST_WORK"
+          else
+            mkdir -p "$APPCAST_WORK"
+            git -C "$APPCAST_WORK" init
+            git -C "$APPCAST_WORK" checkout --orphan appcast
+            git -C "$APPCAST_WORK" remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          fi
+
+          python3 scripts/update_appcast.py \
+            --appcast "$APPCAST_WORK/appcast.xml" \
+            --tag "$TAG" \
+            --short-version "${{ steps.meta.outputs.short_version }}" \
+            --build-number "${{ steps.meta.outputs.build_number }}" \
+            --zip-url "$ZIP_URL" \
+            --ed-signature "${{ steps.sparkle-sign.outputs.ed_signature }}" \
+            --length "${{ steps.sparkle-sign.outputs.length }}" \
+            --min-os "15.0" \
+            --release-notes-url "$NOTES_URL"
+
+          git -C "$APPCAST_WORK" config user.name "github-actions[bot]"
+          git -C "$APPCAST_WORK" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$APPCAST_WORK" add appcast.xml
+          git -C "$APPCAST_WORK" commit -m "Update Sparkle appcast for ${TAG} (build ${{ steps.meta.outputs.build_number }})"
+          git -C "$APPCAST_WORK" push origin appcast
+
       - name: Clean up signing credentials
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/AuthKey.p8"
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/sparkle_ed25519.key"
           security delete-keychain "$RUNNER_TEMP/margin-signing.keychain-db" 2>/dev/null || true
