@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct NotebookWindow: View {
     @Bindable var store: NoteStore
     let stats: RuntimeViewModel
+    let updateManager: UpdateManager
     @AppStorage("appearance") var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("playIntroOnLaunch") var playIntroOnLaunch = false
     @AppStorage("whisperModel") var selectedWhisperModel = Engines.turbo
@@ -59,9 +60,10 @@ struct NotebookWindow: View {
     /// Ensures the launch intro plays at most once per app process launch (not when reopening a closed window from the menu bar).
     @MainActor private static var hasPlayedIntroThisProcess = false
 
-    init(store: NoteStore, stats: RuntimeViewModel) {
+    init(store: NoteStore, stats: RuntimeViewModel, updateManager: UpdateManager = UpdateManager()) {
         self.store = store
         self.stats = stats
+        self.updateManager = updateManager
         let playEveryLaunch = UserDefaults.standard.bool(forKey: "playIntroOnLaunch")
         let isFirstLaunch = !UserDefaults.standard.bool(forKey: "hasSeenIntro")
         _showingIntro = State(initialValue: (playEveryLaunch || isFirstLaunch) && !Self.hasPlayedIntroThisProcess)
@@ -499,6 +501,31 @@ struct NotebookWindow: View {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
             #endif
+
+            if updateManager.shouldShowToolbarButton {
+                ToolbarItem(placement: .primaryAction) {
+                    let blocked = store.recording.isRecording || store.recording.isBusyTransitioning
+                    Button {
+                        updateManager.triggerUpdateOrRestart()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(updateManager.toolbarButtonTitle)
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 4)
+                        .background(blocked ? Color.accentColor.opacity(0.45) : Color.accentColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(blocked)
+                    .help(blocked
+                          ? "Finish recording before restarting to install the update"
+                          : "Install the downloaded Margin update and relaunch")
+                }
+            }
 
             ToolbarItem(placement: .primaryAction) {
                 Button {

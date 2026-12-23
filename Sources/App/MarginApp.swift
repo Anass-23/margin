@@ -57,17 +57,29 @@ struct MarginApp: App {
     @NSApplicationDelegateAdaptor(MarginAppDelegate.self) private var appDelegate
     @State private var store: NoteStore
     @State private var stats = RuntimeViewModel()
+    @State private var updateManager: UpdateManager
 
     init() {
         Self.migrateLegacyDataIfNeeded()
         let initialStore = NoteStore()
         _store = State(initialValue: initialStore)
+        _updateManager = State(initialValue: UpdateManager(
+            canRestart: {
+                UpdateConfiguration.canRestartNow(
+                    isRecording: initialStore.recording.isRecording,
+                    isBusyTransitioning: initialStore.recording.isBusyTransitioning
+                )
+            },
+            prepareForRestart: {
+                initialStore.flushSave()
+            }
+        ))
         appDelegate.store = initialStore
     }
 
     var body: some Scene {
         Window("Margin", id: "notebook") {
-            NotebookWindow(store: store, stats: stats)
+            NotebookWindow(store: store, stats: stats, updateManager: updateManager)
                 .task {
                     appDelegate.store = store
                     stats.startMonitoring()
@@ -75,8 +87,16 @@ struct MarginApp: App {
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1140, height: 740)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    updateManager.checkForUpdates()
+                }
+                .disabled(!updateManager.canCheckForUpdates)
+            }
+        }
         MenuBarExtra {
-            MenuContents(store: store, stats: stats)
+            MenuContents(store: store, stats: stats, updateManager: updateManager)
         } label: {
             if store.recording.isRecording {
                 Image(systemName: "record.circle.fill")
@@ -114,6 +134,7 @@ struct MarginApp: App {
 private struct MenuContents: View {
     let store: NoteStore
     let stats: RuntimeViewModel
+    let updateManager: UpdateManager
     @Environment(\.openWindow) var openWindow
 
     var body: some View {
@@ -156,6 +177,18 @@ private struct MenuContents: View {
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(store.isBusy)
+        }
+        Divider()
+        if updateManager.shouldShowToolbarButton {
+            Button("\(updateManager.toolbarButtonTitle) →") {
+                updateManager.triggerUpdateOrRestart()
+            }
+            .disabled(store.recording.isRecording || store.recording.isBusyTransitioning)
+        } else {
+            Button("Check for Updates…") {
+                updateManager.checkForUpdates()
+            }
+            .disabled(!updateManager.canCheckForUpdates)
         }
         Divider()
         if let s = stats.latest {
