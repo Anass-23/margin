@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Margin Updates</title>
+    <link>https://github.com/Anass-23/margin/releases</link>
+    <description>Margin macOS software updates</description>
+    <language>en</language>
+    <item>
+      <title>Margin 0.1.0-beta.4</title>
+      <pubDate>Wed, 23 Dec 2026 13:32:55 +0000</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/Anass-23/margin/releases/tag/v0.1.0-beta.4</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/Anass-23/margin/releases/download/v0.1.0-beta.4/Margin-v0.1.0-beta.4-arm64.zip" sparkle:edSignature="tjkwXeqhbujSO5iEzHyyS9xkWkX4mqjlqLq9+EYuvYkufnqbjRZD4BfYIW9KXU57lMsMEbNK0cWzIkovr/FHDg==" length="6572994" type="application/octet-stream" />
+    </item>
+  </channel>
+</rss>
