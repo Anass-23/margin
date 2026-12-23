@@ -12,7 +12,7 @@ import Synchronization
 /// - `ringBuffer` consumer reads, `converter`, `converterRate`, `scratch`, and `drainTimer` are confined
 ///   exclusively to `drainQueue`.
 /// - `samples16k` and `currentSampleRate` are guarded by `Mutex`.
-private final class DictationCaptureSession: @unchecked Sendable {
+final class DictationCaptureSession: @unchecked Sendable {
     static let maxSeconds = 90
     static let maxSamples16k = Int(LiveAudioFeed.sampleRate) * maxSeconds
 

@@ -13,6 +13,7 @@ struct TestRunner {
         summaries.append(await OllamaClientTests.run())
         summaries.append(await ObservableStoreTests.run())
         summaries.append(await LifecycleAndUXTests.run())
+        summaries.append(await GlobalDictationTests.run())
         summaries.append(await EndToEndAudioTests.run())
         finishTestRun(summaries)
     }

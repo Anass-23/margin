@@ -88,6 +88,60 @@ enum RuntimeTab: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+enum DictationHotkey: String, CaseIterable, Identifiable, Sendable {
+    case rightOption = "rightOption"
+    case globeFn = "globeFn"
+    case optionSpace = "optionSpace"
+    case controlSpace = "controlSpace"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .rightOption: return "Right ⌥"
+        case .globeFn: return "Fn"
+        case .optionSpace: return "⌥ Space"
+        case .controlSpace: return "⌃ Space"
+        }
+    }
+
+    var isModifierOnly: Bool {
+        switch self {
+        case .rightOption, .globeFn: return true
+        case .optionSpace, .controlSpace: return false
+        }
+    }
+
+    var keyCode: UInt16 {
+        switch self {
+        case .rightOption: return 61  // kVK_RightOption
+        case .globeFn: return 63      // kVK_Function
+        case .optionSpace, .controlSpace: return 49 // kVK_Space
+        }
+    }
+}
+
+enum DictationCleanupMode: String, CaseIterable, Identifiable, Sendable {
+    case instant = "instant"
+    case polished = "polished"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .instant: return "Instant (Whisper)"
+        case .polished: return "Polished (Ollama)"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .instant: return "Pastes raw Whisper output in ~200 ms using your Personal vocabulary."
+        case .polished: return "Strips filler words and fixes punctuation locally with Ollama (falls back to Whisper if offline)."
+        }
+    }
+}
+
 struct PaletteItem: Identifiable {
     enum Kind {
         case command(icon: String, shortcut: String?)

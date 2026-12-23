@@ -789,8 +789,22 @@ struct SettingsSpeechPane: View {
     @Binding var errorMessage: String
     @AppStorage("whisperModel") private var selectedWhisperModel = Engines.turbo
     @AppStorage(VocabularyPromptBuilder.globalStorageKey) private var globalVocabularyText = ""
+    @AppStorage(GlobalDictationController.enabledKey) private var dictateEnabled = false
+    @AppStorage(GlobalDictationController.hotkeyKey) private var dictateHotkeyRaw = DictationHotkey.rightOption.rawValue
+    @AppStorage(GlobalDictationController.cleanupModeKey) private var dictateCleanupRaw = DictationCleanupMode.instant.rawValue
+    @AppStorage(GlobalDictationController.restoreClipboardKey) private var dictateRestoreClipboard = true
     @State private var globalVocabularyDraft = ""
     @State private var showAdvancedImport = false
+    @State private var accessibilityTrusted = AccessibilityPermission.isTrusted
+
+    private var activeDictateCleanup: DictationCleanupMode {
+        DictationCleanupMode(rawValue: dictateCleanupRaw) ?? .instant
+    }
+
+    private func notifyDictationSettingsChanged() {
+        accessibilityTrusted = AccessibilityPermission.isTrusted
+        NotificationCenter.default.post(name: .marginDictationSettingsChanged, object: nil)
+    }
 
     private var globalVocabularyBinding: Binding<[String]> {
         Binding(
@@ -840,6 +854,162 @@ struct SettingsSpeechPane: View {
                     )
                 }
                 .padding(14)
+            }
+
+            // Dictate Anywhere (global push-to-talk / hands-free dictation in any app)
+            SettingsCard(title: "Dictate anywhere") {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
+                        SettingsIconBadge(icon: "mic.fill", color: Theme.crimson, size: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("System-wide voice dictation")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                            Text("Speak into Mail, Gmail, Notes, Slack, or any text field using local Whisper.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $dictateEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .onChange(of: dictateEnabled) { _, enabled in
+                                if enabled && !AccessibilityPermission.isTrusted {
+                                    AccessibilityPermission.requestPrompt()
+                                }
+                                notifyDictationSettingsChanged()
+                            }
+                    }
+
+                    if dictateEnabled {
+                        SettingsCardDivider()
+
+                        // Accessibility status row
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(accessibilityTrusted ? Theme.live : .orange)
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(accessibilityTrusted ? "Auto-paste ready" : "Accessibility access needed for auto-paste")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.ink)
+                                Text(accessibilityTrusted
+                                     ? "Margin inserts text directly at your cursor in any app."
+                                     : "Without Accessibility, Margin copies dictated text to your clipboard.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            if !accessibilityTrusted {
+                                Button("Grant Access") {
+                                    AccessibilityPermission.requestPrompt()
+                                    AccessibilityPermission.openSystemSettings()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            Button {
+                                accessibilityTrusted = AccessibilityPermission.isTrusted
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Refresh permission status")
+                        }
+
+                        SettingsCardDivider()
+
+                        // Hotkey picker
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Shortcut")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.ink)
+                                Spacer()
+                                HStack(spacing: 5) {
+                                    ForEach(DictationHotkey.allCases) { option in
+                                        let active = dictateHotkeyRaw == option.rawValue
+                                        Button {
+                                            dictateHotkeyRaw = option.rawValue
+                                            notifyDictationSettingsChanged()
+                                        } label: {
+                                            Text(option.label)
+                                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                                .foregroundStyle(active ? Theme.obsidianFg : Theme.ink)
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 4)
+                                                .background(active ? Theme.obsidian : Theme.surface, in: Capsule())
+                                                .overlay(Capsule().stroke(active ? Color.clear : Theme.border, lineWidth: 1))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            Text("Hold to talk and release to insert, or tap once for hands-free mode. Press Esc to cancel.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.muted)
+                        }
+
+                        SettingsCardDivider()
+
+                        // Output cleanup mode picker
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Processing")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.ink)
+                                Spacer()
+                                HStack(spacing: 5) {
+                                    ForEach(DictationCleanupMode.allCases) { mode in
+                                        let active = dictateCleanupRaw == mode.rawValue
+                                        Button {
+                                            dictateCleanupRaw = mode.rawValue
+                                            notifyDictationSettingsChanged()
+                                        } label: {
+                                            Text(mode.label)
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(active ? Theme.obsidianFg : Theme.ink)
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 4)
+                                                .background(active ? Theme.obsidian : Theme.surface, in: Capsule())
+                                                .overlay(Capsule().stroke(active ? Color.clear : Theme.border, lineWidth: 1))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            Text(activeDictateCleanup.subtitle)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.muted)
+                        }
+
+                        SettingsCardDivider()
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text("Preserve clipboard")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.ink)
+                                Text("Restores your previous clipboard contents right after pasting.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $dictateRestoreClipboard)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .onChange(of: dictateRestoreClipboard) { _, _ in
+                                    notifyDictationSettingsChanged()
+                                }
+                        }
+                    }
+                }
+                .padding(14)
+                .onAppear {
+                    accessibilityTrusted = AccessibilityPermission.isTrusted
+                }
             }
 
             // Personal vocabulary (shared across all meetings)

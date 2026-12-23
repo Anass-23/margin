@@ -5,10 +5,16 @@ import OSLog
 @MainActor
 final class MarginAppDelegate: NSObject, NSApplicationDelegate {
     var store: NoteStore?
+    var globalDictation: GlobalDictationController?
     private var hasRepliedToTerminate = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        globalDictation?.activate()
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         NotificationCenter.default.post(name: .marginFlushPendingEdits, object: nil)
+        globalDictation?.shutdown()
         guard let store else {
             WhisperEngine.shared.shutdownSync()
             return .terminateNow
@@ -48,6 +54,7 @@ final class MarginAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        globalDictation?.shutdown()
         WhisperEngine.shared.shutdownSync()
     }
 }
@@ -57,12 +64,18 @@ struct MarginApp: App {
     @NSApplicationDelegateAdaptor(MarginAppDelegate.self) private var appDelegate
     @State private var store: NoteStore
     @State private var stats = RuntimeViewModel()
+    @State private var globalDictation: GlobalDictationController
 
     init() {
         Self.migrateLegacyDataIfNeeded()
         let initialStore = NoteStore()
+        let dictation = GlobalDictationController(isMeetingRecordingActive: {
+            initialStore.recording.isRecording && !initialStore.recording.isPaused
+        })
         _store = State(initialValue: initialStore)
+        _globalDictation = State(initialValue: dictation)
         appDelegate.store = initialStore
+        appDelegate.globalDictation = dictation
     }
 
     var body: some Scene {
@@ -70,13 +83,15 @@ struct MarginApp: App {
             NotebookWindow(store: store, stats: stats)
                 .task {
                     appDelegate.store = store
+                    appDelegate.globalDictation = globalDictation
+                    globalDictation.activate()
                     stats.startMonitoring()
                 }
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1140, height: 740)
         MenuBarExtra {
-            MenuContents(store: store, stats: stats)
+            MenuContents(store: store, stats: stats, globalDictation: globalDictation)
         } label: {
             if store.recording.isRecording {
                 Image(systemName: "record.circle.fill")
@@ -114,6 +129,7 @@ struct MarginApp: App {
 private struct MenuContents: View {
     let store: NoteStore
     let stats: RuntimeViewModel
+    let globalDictation: GlobalDictationController
     @Environment(\.openWindow) var openWindow
 
     var body: some View {
@@ -156,6 +172,20 @@ private struct MenuContents: View {
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(store.isBusy)
+        }
+        Divider()
+        if globalDictation.isEnabled {
+            Button(globalDictation.isActive ? "Stop dictating" : "Dictate anywhere (\(globalDictation.hotkey.label))") {
+                globalDictation.toggleFromMenu()
+            }
+            .disabled(store.recording.isRecording && !store.recording.isPaused)
+        } else {
+            Button("Enable Dictate Anywhere") {
+                globalDictation.isEnabled = true
+                if !AccessibilityPermission.isTrusted {
+                    AccessibilityPermission.requestPrompt()
+                }
+            }
         }
         Divider()
         if let s = stats.latest {
