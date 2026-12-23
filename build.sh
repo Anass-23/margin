@@ -133,6 +133,13 @@ if [ -z "$ggml_lib_dir" ]; then
     exit 1
 fi
 
+# Resolve Sparkle 2 framework (cached under build/sparkle/ or explicit SPARKLE_DIR)
+sparkle_dir="${SPARKLE_DIR:-build/sparkle}"
+if [ ! -d "$sparkle_dir/Sparkle.framework" ]; then
+    SPARKLE_DIR="$sparkle_dir" ./scripts/fetch_sparkle.sh
+fi
+sparkle_dir=$(resolve_dir "$sparkle_dir")
+
 # Pick the matching CommandLineTools SDK when CLT is active (avoids mismatches if a newer beta SDK is also installed)
 sdk_path=""
 if [ "$(xcode-select -p 2>/dev/null || true)" = "/Library/Developer/CommandLineTools" ] && [ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" ]; then
@@ -170,6 +177,7 @@ set -- "$@" -lwhisper -lggml
 if [ -e "$ggml_lib_dir/libggml-base.dylib" ] || [ -e "$ggml_lib_dir/libggml-base.a" ]; then
     set -- "$@" -lggml-base
 fi
+set -- "$@" -F "$sparkle_dir" -framework Sparkle
 set -- "$@" \
     -Xlinker -headerpad_max_install_names \
     -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
@@ -305,6 +313,9 @@ while :; do
     [ "$copied_new" -eq 0 ] && break
 done
 
+# Embed Sparkle.framework (preserving symlinks & nested XPC/Updater bundles)
+cp -R "$sparkle_dir/Sparkle.framework" "$frameworks_dir/Sparkle.framework"
+
 # Model bundling:
 # - BUNDLE_MODELS=auto (default): in dev builds, APFS-clone any local build/models/ggml-*.bin if present
 #   (zero-cost copy, no error if absent — first-run Setup Wizard downloads into Application Support).
@@ -359,7 +370,36 @@ fi
 
 cp PrivacyInfo.xcprivacy "$app/Contents/Resources/PrivacyInfo.xcprivacy"
 cp Info.plist "$app/Contents/Info.plist"
+if [ -n "${APP_VERSION:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$app/Contents/Info.plist"
+fi
+if [ -n "${APP_BUILD_NUMBER:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_BUILD_NUMBER}" "$app/Contents/Info.plist"
+fi
 touch "$app"
+
+sign_sparkle_framework() {
+    mode="$1"
+    id="$2"
+    sparkle_fw="$frameworks_dir/Sparkle.framework"
+    sparkle_ver="$sparkle_fw/Versions/B"
+    [ -d "$sparkle_ver" ] || return 0
+    if [ "$mode" = "runtime" ]; then
+        for xpc in "$sparkle_ver/XPCServices/Downloader.xpc" "$sparkle_ver/XPCServices/Installer.xpc"; do
+            [ -d "$xpc" ] && codesign --force --timestamp --options runtime --sign "$id" "$xpc"
+        done
+        [ -d "$sparkle_ver/Updater.app" ] && codesign --force --timestamp --options runtime --sign "$id" "$sparkle_ver/Updater.app"
+        [ -f "$sparkle_ver/Autoupdate" ] && codesign --force --timestamp --options runtime --sign "$id" "$sparkle_ver/Autoupdate"
+        codesign --force --timestamp --options runtime --sign "$id" "$sparkle_fw"
+    else
+        for xpc in "$sparkle_ver/XPCServices/Downloader.xpc" "$sparkle_ver/XPCServices/Installer.xpc"; do
+            [ -d "$xpc" ] && codesign --force --sign - "$xpc"
+        done
+        [ -d "$sparkle_ver/Updater.app" ] && codesign --force --sign - "$sparkle_ver/Updater.app"
+        [ -f "$sparkle_ver/Autoupdate" ] && codesign --force --sign - "$sparkle_ver/Autoupdate"
+        codesign --force --sign - "$sparkle_fw"
+    fi
+}
 
 # Use a stable signing identity if available (prevents macOS TCC from invalidating
 # permissions on every rebuild); otherwise fall back to ad-hoc signing.
@@ -368,6 +408,7 @@ if [ -z "$sign_id" ]; then
     sign_id=$(security find-identity -v -p codesigning 2>/dev/null | sed -E -n 's/.*"(Developer ID Application:[^"]*|Apple Development:[^"]*|Margin Dev)".*/\1/p' | head -n 1 || true)
 fi
 if [ -n "$sign_id" ] && [ "$sign_id" != "-" ]; then
+    sign_sparkle_framework "runtime" "$sign_id"
     for dylib in "$frameworks_dir"/*; do
         if [ -f "$dylib" ] && [ ! -L "$dylib" ]; then
             codesign --force --timestamp --options runtime --sign "$sign_id" "$dylib"
@@ -376,6 +417,7 @@ if [ -n "$sign_id" ] && [ "$sign_id" != "-" ]; then
     codesign --force --timestamp --options runtime --entitlements Margin.entitlements --sign "$sign_id" "$app"
     echo "Built $app [$config] and signed with '$sign_id' (Hardened Runtime)."
 else
+    sign_sparkle_framework "adhoc" "-"
     for dylib in "$frameworks_dir"/*; do
         if [ -f "$dylib" ] && [ ! -L "$dylib" ]; then
             codesign --force --sign - "$dylib"

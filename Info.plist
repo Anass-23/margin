@@ -12,4 +12,8 @@
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSMicrophoneUsageDescription</key><string>Record your side of a meeting to an audio file on this Mac.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Save the meeting application's audio locally for playback.</string>
+<key>SUFeedURL</key><string>https://raw.githubusercontent.com/Anass-23/margin/appcast/appcast.xml</string>
+<key>SUPublicEDKey</key><string>3a88O7YmNqgd8ltzLbtV4pNkkbVX7etEj9SKESlzRDE=</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAutomaticallyUpdate</key><false/>
 </dict></plist>

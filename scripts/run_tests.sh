@@ -142,6 +142,13 @@ if [ -z "$ggml_lib_dir" ]; then
     exit 1
 fi
 
+# Resolve Sparkle 2 framework (cached under build/sparkle/ or explicit SPARKLE_DIR)
+sparkle_dir="${SPARKLE_DIR:-build/sparkle}"
+if [ ! -d "$sparkle_dir/Sparkle.framework" ]; then
+    SPARKLE_DIR="$sparkle_dir" ./scripts/fetch_sparkle.sh
+fi
+sparkle_dir=$(resolve_dir "$sparkle_dir")
+
 # Pick the matching CommandLineTools SDK when CLT is active
 sdk_path=""
 if [ "$(xcode-select -p 2>/dev/null || true)" = "/Library/Developer/CommandLineTools" ] && [ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" ]; then
@@ -175,6 +182,7 @@ set -- "$@" -lwhisper -lggml
 if [ -e "$ggml_lib_dir/libggml-base.dylib" ] || [ -e "$ggml_lib_dir/libggml-base.a" ]; then
     set -- "$@" -lggml-base
 fi
+set -- "$@" -F "$sparkle_dir" -framework Sparkle -Xlinker -rpath -Xlinker "$sparkle_dir"
 set -- "$@" \
     -Xlinker -rpath -Xlinker "$whisper_lib_dir"
 if [ "$ggml_lib_dir" != "$whisper_lib_dir" ]; then
